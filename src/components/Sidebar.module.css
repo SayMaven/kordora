@@ -1,0 +1,140 @@
+.sidebar {
+  width: 220px;
+  flex-shrink: 0;
+  background: var(--c-panel);
+  border-right: 1px solid var(--c-border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--s-md) var(--s-sm);
+  transition: width 160ms ease;
+}
+
+.collapsed {
+  width: 64px;
+  align-items: center;
+  padding: var(--s-md) var(--s-xs);
+}
+
+.top {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-md);
+}
+
+.brandRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-xs);
+  padding: 2px 4px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s-xs);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  color: var(--c-ink);
+}
+
+.brandMark {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  background: var(--c-accent);
+  color: var(--c-accent-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--f-mono);
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.version {
+  font-family: var(--f-mono);
+  font-size: 10px;
+  color: var(--c-muted);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-pill);
+  padding: 1px 6px;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.navBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--c-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.collapsed .navBtn {
+  justify-content: center;
+  padding: 8px;
+}
+
+.navBtn:hover {
+  background: var(--c-surface);
+  color: var(--c-ink);
+}
+
+.navBtnActive {
+  background: var(--c-surface);
+  color: var(--c-ink);
+  border-color: var(--c-border);
+  font-weight: 600;
+}
+
+.navBtnActive svg {
+  color: var(--c-accent);
+}
+
+.footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--c-border);
+  padding-top: var(--s-sm);
+}
+
+.iconBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.collapsed .iconBtn {
+  justify-content: center;
+  padding: 7px;
+}
+
+.iconBtn:hover {
+  background: var(--c-surface);
+  color: var(--c-ink);
+}

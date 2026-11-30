@@ -1,0 +1,954 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  BookmarkPlus,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Edit3,
+  Eye,
+  Grid,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  Repeat,
+  Sparkles,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { playMetronomeClick, strumMidiNotes } from '../audio/webAudioEngine';
+import { ChordDiagramSvg } from '../components/ChordDiagramSvg';
+import {
+  buildChord,
+  findVoicings,
+  mod12,
+  parseChordSymbol,
+  parseNote,
+  simplifyChordSymbol,
+  transposeChordSymbol,
+} from '../domain/musicEngine';
+import {
+  collectSongChords,
+  parseChordProToSong,
+  songToChordPro,
+  transposeSong,
+} from '../domain/songFormat';
+import type { ChordVoicing, KordoraSong, TuningPreset } from '../domain/types';
+import { resolveAudioSrc } from '../lib/kordoraApi';
+import styles from './SongStudioView.module.css';
+
+function formatTimeSec(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+// Prefer G (7), C (0), D (2), E (4), A (9) in that ergonomic order for open-chord beginner capos.
+const EASY_OPEN_KEY_ORDER = [7, 0, 2, 4, 9];
+
+function recommendBeginnerCapo(keyStr: string): number | null {
+  const rootMatch = /^([A-Ga-g][#b]?)/.exec(keyStr.trim());
+  if (!rootMatch) return null;
+  const pc = parseNote(rootMatch[1]);
+  if (pc === null || EASY_OPEN_KEY_ORDER.includes(pc)) return null;
+
+  for (const targetPc of EASY_OPEN_KEY_ORDER) {
+    const capo = mod12(pc - targetPc);
+    if (capo >= 1 && capo <= 7) {
+      return capo;
+    }
+  }
+  return null;
+}
+
+interface SongStudioViewProps {
+  songId: string | null;
+  song: KordoraSong | null;
+  tuning: TuningPreset;
+  leftHanded: boolean;
+  focusMode: boolean;
+  onToggleFocusMode: () => void;
+  onSaveSongEdit: (songId: string, updated: KordoraSong) => Promise<void>;
+  onAnalyzeAudio?: (songId: string) => Promise<void>;
+  onSaveChordToCollection: (voicing: ChordVoicing) => Promise<void>;
+  onGoToLibrary: () => void;
+}
+
+export function SongStudioView({
+  songId,
+  song,
+  tuning,
+  leftHanded,
+  focusMode,
+  onToggleFocusMode,
+  onSaveSongEdit,
+  onAnalyzeAudio,
+  onSaveChordToCollection,
+  onGoToLibrary,
+}: SongStudioViewProps) {
+  const [transpose, setTranspose] = useState(0);
+  const [capo, setCapo] = useState(song?.meta.capo ?? 0);
+  const [bpm, setBpm] = useState(song?.meta.defaultBpm ?? 100);
+  const [easyMode, setEasyMode] = useState(false);
+  const [showDiagrams, setShowDiagrams] = useState(true);
+  const [showUsedStrip, setShowUsedStrip] = useState(true);
+  const [autoFollow, setAutoFollow] = useState(true);
+  const [chordsOnly, setChordsOnly] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [draftChordPro, setDraftChordPro] = useState('');
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+
+  const [metronomeOn, setMetronomeOn] = useState(false);
+  const [activeBeat, setActiveBeat] = useState<number>(-1);
+  const [autoScrollOn, setAutoScrollOn] = useState(false);
+  const [scrollSpeed, setScrollSpeed] = useState(3);
+  const [selectedChord, setSelectedChord] = useState<string | null>(null);
+  const [selectedTimelineIdx, setSelectedTimelineIdx] = useState<number | null>(null);
+  const [quickEditChord, setQuickEditChord] = useState('');
+  const [voicingIdx, setVoicingIdx] = useState(0);
+
+  // Local audio playback state
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const activeCardRef = useRef<HTMLButtonElement | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioTime, setAudioTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [loopA, setLoopA] = useState<number | null>(null);
+  const [loopB, setLoopB] = useState<number | null>(null);
+
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!song) return;
+    setTranspose(0);
+    setCapo(song.meta.capo);
+    setBpm(song.meta.defaultBpm || 100);
+    setDraftChordPro(songToChordPro(song));
+    setEditMode(false);
+    setSelectedChord(null);
+    setSelectedTimelineIdx(null);
+    setMetronomeOn(false);
+    setAutoScrollOn(false);
+    setAudioPlaying(false);
+    setAudioTime(0);
+    setAudioDuration(0);
+    setLoopA(null);
+    setLoopB(null);
+  }, [songId, song]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate]);
+
+  // Metronome scheduler
+  useEffect(() => {
+    if (!metronomeOn) {
+      setActiveBeat(-1);
+      return;
+    }
+    const intervalMs = Math.max(180, Math.round((60 / Math.max(30, bpm)) * 1000));
+    let beat = 0;
+    const tick = () => {
+      playMetronomeClick(beat === 0);
+      setActiveBeat(beat);
+      beat = (beat + 1) % 4;
+    };
+    tick();
+    const id = window.setInterval(tick, intervalMs);
+    return () => window.clearInterval(id);
+  }, [metronomeOn, bpm]);
+
+  // Smooth auto-scroll (U-FRET style for non-audio sheets)
+  useEffect(() => {
+    if (!autoScrollOn) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const step = (ts: number) => {
+      const dt = (ts - lastTs) / 1000;
+      lastTs = ts;
+      if (canvasRef.current) {
+        canvasRef.current.scrollTop += scrollSpeed * 14 * dt;
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [autoScrollOn, scrollSpeed]);
+
+  const netShift = transpose - capo;
+  const displayedSong = useMemo(() => {
+    if (!song) return null;
+    return transposeSong(song, netShift);
+  }, [song, netShift]);
+
+  const formatShownChord = (symbol: string) =>
+    easyMode ? simplifyChordSymbol(symbol) : symbol;
+
+  const activeTimelineIdx = useMemo(() => {
+    if (!displayedSong || displayedSong.timeline.length === 0) return -1;
+    return displayedSong.timeline.findIndex(
+      (evt) => audioTime >= evt.start && audioTime < evt.end,
+    );
+  }, [displayedSong, audioTime]);
+
+  useEffect(() => {
+    if (audioPlaying && autoFollow && activeTimelineIdx >= 0 && activeCardRef.current) {
+      activeCardRef.current.scrollIntoView({
+        block: 'center',
+        behavior: 'smooth',
+      });
+    }
+  }, [audioPlaying, autoFollow, activeTimelineIdx]);
+
+  const chordVoicingCache = useMemo(() => {
+    const map = new Map<string, ChordVoicing | null>();
+    if (!displayedSong) return map;
+    for (const chord of collectSongChords(displayedSong)) {
+      const shown = formatShownChord(chord);
+      if (!map.has(shown)) {
+        map.set(shown, buildChord(shown, tuning));
+      }
+    }
+    return map;
+  }, [displayedSong, tuning, easyMode]);
+
+  const usedChords = useMemo(
+    () => Array.from(chordVoicingCache.keys()),
+    [chordVoicingCache],
+  );
+
+  const inspectedVoicings = useMemo(() => {
+    if (!selectedChord) return [];
+    const parsed = parseChordSymbol(selectedChord);
+    if (!parsed) return [];
+    return findVoicings(parsed.root, parsed.qualKey, tuning, {
+      bass: parsed.bass,
+      maxResults: 6,
+    });
+  }, [selectedChord, tuning]);
+
+  const activeVoicing: ChordVoicing | null =
+    inspectedVoicings[voicingIdx] ??
+    (selectedChord ? buildChord(selectedChord, tuning) : null);
+
+  if (!song || !songId || !displayedSong) {
+    return (
+      <div
+        style={{
+          padding: 48,
+          textAlign: 'center',
+          color: 'var(--c-muted)',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 12,
+        }}
+      >
+        <p style={{ margin: 0 }}>Belum ada lagu yang dibuka di Song Studio.</p>
+        <button type="button" className={styles.toggleBtn} onClick={onGoToLibrary}>
+          Pilih Lagu dari Library
+        </button>
+      </div>
+    );
+  }
+
+  const soundingKey = transposeChordSymbol(song.meta.defaultKey, transpose);
+  const beginnerCapo = useMemo(
+    () => recommendBeginnerCapo(soundingKey),
+    [soundingKey],
+  );
+
+  const currentEvt =
+    activeTimelineIdx >= 0 ? displayedSong.timeline[activeTimelineIdx] : null;
+  const nextEvt =
+    activeTimelineIdx >= 0 &&
+    activeTimelineIdx + 1 < displayedSong.timeline.length
+      ? displayedSong.timeline[activeTimelineIdx + 1]
+      : null;
+
+  const handleSelectChord = (symbol: string, timelineIndex: number | null = null) => {
+    setSelectedChord(symbol);
+    setSelectedTimelineIdx(timelineIndex);
+    setQuickEditChord(symbol);
+    setVoicingIdx(0);
+    const built = buildChord(symbol, tuning);
+    if (built) strumMidiNotes(built.midiNotes);
+  };
+
+  const handleApplyTimelineQuickEdit = async () => {
+    if (selectedTimelineIdx === null || !quickEditChord.trim()) return;
+    // Convert displayed chord back into sounding chord before persisting
+    const soundingReplacement = transposeChordSymbol(quickEditChord.trim(), -netShift);
+    const updatedTimeline = song.timeline.map((evt, idx) =>
+      idx === selectedTimelineIdx
+        ? { ...evt, chord: soundingReplacement, isUserEdited: true, confidence: 1 }
+        : evt,
+    );
+    await onSaveSongEdit(songId, { ...song, timeline: updatedTimeline });
+    setSelectedChord(quickEditChord.trim());
+  };
+
+  const handleSaveEditor = async () => {
+    const parsed = parseChordProToSong(draftChordPro, {
+      source: song.meta.source,
+      sourceUrl: song.meta.sourceUrl,
+      audioPath: song.meta.audioPath,
+      audioHash: song.meta.audioHash,
+    });
+    parsed.timeline = song.timeline;
+    await onSaveSongEdit(songId, parsed);
+    setEditMode(false);
+  };
+
+  const handleExportChordPro = () => {
+    const text = songToChordPro(displayedSong);
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${displayedSong.meta.title.toLowerCase().replace(/\s+/g, '-')}.cho`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const renderInlineDiagram = (symbol: string) => {
+    const voicing = chordVoicingCache.get(symbol) ?? buildChord(symbol, tuning);
+    if (!voicing) return null;
+    return (
+      <ChordDiagramSvg
+        frets={voicing.frets}
+        rootPc={voicing.root}
+        tuning={tuning}
+        leftHanded={leftHanded}
+        size="sm"
+        title={symbol}
+      />
+    );
+  };
+
+  return (
+    <div className={styles.wrapper}>
+      <div className={styles.utilityBar}>
+        <div className={styles.controlGroup}>
+          <div className={styles.pillControl}>
+            <span>Capo</span>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => setCapo((c) => Math.max(0, c - 1))}
+              aria-label="Kurangi capo"
+            >
+              -
+            </button>
+            <span className="mono" style={{ minWidth: 18, textAlign: 'center' }}>
+              {capo}
+            </span>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => setCapo((c) => Math.min(11, c + 1))}
+              aria-label="Tambah capo"
+            >
+              +
+            </button>
+          </div>
+
+          <div className={styles.pillControl}>
+            <span>Transpose</span>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => setTranspose((t) => Math.max(-6, t - 1))}
+              aria-label="Turunkan nada"
+            >
+              -
+            </button>
+            <span className="mono" style={{ minWidth: 26, textAlign: 'center' }}>
+              {transpose > 0 ? `+${transpose}` : transpose}
+            </span>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => setTranspose((t) => Math.min(6, t + 1))}
+              aria-label="Naikkan nada"
+            >
+              +
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className={`${styles.toggleBtn} ${showDiagrams ? styles.toggleBtnActive : ''}`}
+            onClick={() => setShowDiagrams((v) => !v)}
+            title="Tampilkan diagram gitar langsung di setiap chord (gaya U-FRET)"
+          >
+            <Grid size={14} />
+            Diagram
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.toggleBtn} ${easyMode ? styles.toggleBtnActive : ''}`}
+            onClick={() => setEasyMode((v) => !v)}
+          >
+            Easy Chords
+          </button>
+
+          {beginnerCapo !== null && capo !== beginnerCapo && (
+            <button
+              type="button"
+              className={styles.toggleBtn}
+              onClick={() => setCapo(beginnerCapo)}
+              title="Pasang capo ke posisi termudah untuk pemula (seperti mode pemula U-FRET)"
+            >
+              Capo {beginnerCapo} (Pemula)
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`${styles.toggleBtn} ${chordsOnly ? styles.toggleBtnActive : ''}`}
+            onClick={() => setChordsOnly((v) => !v)}
+          >
+            <Eye size={14} />
+            {chordsOnly ? 'Chords Only' : 'Chord + Lirik'}
+          </button>
+        </div>
+
+        <div className={styles.controlGroup}>
+          {song.meta.audioPath && onAnalyzeAudio && (
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${analyzing ? styles.toggleBtnActive : ''}`}
+              disabled={analyzing}
+              onClick={async () => {
+                setAnalyzeError(null);
+                setAnalyzing(true);
+                try {
+                  await onAnalyzeAudio(songId);
+                } catch (err) {
+                  setAnalyzeError(
+                    err instanceof Error ? err.message : String(err),
+                  );
+                } finally {
+                  setAnalyzing(false);
+                }
+              }}
+            >
+              <Sparkles size={14} />
+              {analyzing ? 'Menganalisis...' : 'Deteksi Chord AI'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`${styles.toggleBtn} ${editMode ? styles.toggleBtnActive : ''}`}
+            onClick={() => setEditMode((v) => !v)}
+          >
+            <Edit3 size={14} />
+            {editMode ? 'Preview Sheet' : 'Edit ChordPro'}
+          </button>
+
+          <button type="button" className={styles.toggleBtn} onClick={handleExportChordPro}>
+            <Download size={14} />
+            Export .cho
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.toggleBtn} ${focusMode ? styles.toggleBtnActive : ''}`}
+            onClick={onToggleFocusMode}
+            title="Focus Mode (sembunyikan sidebar)"
+          >
+            {focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            {focusMode ? 'Keluar Focus' : 'Focus'}
+          </button>
+        </div>
+      </div>
+
+      <div ref={canvasRef} className={styles.canvasArea}>
+        <div className={styles.sheetContainer}>
+          <header className={styles.songHeading}>
+            <div>
+              <h1 className={styles.title}>{displayedSong.meta.title}</h1>
+              <p className={styles.subtitle}>
+                {displayedSong.meta.artist || 'Tanpa Artis'} •{' '}
+                <span className="mono">
+                  Sounding Key: {soundingKey}
+                  {capo > 0 ? ` (Play shapes in ${displayedSong.meta.defaultKey})` : ''}
+                </span>{' '}
+                • <span className="mono">{bpm} BPM</span>
+              </p>
+            </div>
+
+            {displayedSong.timeline.length > 0 && (
+              <div className={styles.liveHud} aria-label="Chord sedang berjalan">
+                <div className={styles.hudSlot}>
+                  <span className={styles.hudLabel}>Now</span>
+                  <span className={styles.hudChord}>
+                    {currentEvt ? formatShownChord(currentEvt.chord) : '—'}
+                  </span>
+                </div>
+                <ArrowRight size={14} style={{ color: 'var(--c-faint)' }} />
+                <div className={styles.hudSlot}>
+                  <span className={styles.hudLabel}>Next</span>
+                  <span className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
+                    {nextEvt ? formatShownChord(nextEvt.chord) : '—'}
+                  </span>
+                </div>
+              </div>
+            )}
+          </header>
+
+          {usedChords.length > 0 && !editMode && (
+            <section>
+              <div className={styles.usedHeader}>
+                <span className={styles.sectionTitle}>
+                  Chord Dipakai ({usedChords.length}) — Gaya Chordex
+                </span>
+                <button
+                  type="button"
+                  className={styles.toggleBtn}
+                  style={{ height: 26, fontSize: 11 }}
+                  onClick={() => setShowUsedStrip((v) => !v)}
+                >
+                  {showUsedStrip ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  {showUsedStrip ? 'Sembunyikan' : 'Tampilkan'}
+                </button>
+              </div>
+              {showUsedStrip && (
+                <div className={styles.usedGrid} aria-label="Daftar chord dalam lagu">
+                  {usedChords.map((chord) => (
+                    <button
+                      key={chord}
+                      type="button"
+                      className={styles.chordexCard}
+                      onClick={() => handleSelectChord(chord)}
+                    >
+                      <span className={styles.chordexName}>{chord}</span>
+                      {renderInlineDiagram(chord)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {analyzeError && (
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+              {analyzeError}
+            </p>
+          )}
+
+          {displayedSong.timeline.length > 0 && !editMode && (
+            <section className={styles.sectionBlock}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span className={styles.sectionTitle}>
+                  Timeline Chord Tersinkron Audio ({displayedSong.timeline.length} segmen) — Klik untuk Jump &amp; Edit
+                </span>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${autoFollow ? styles.toggleBtnActive : ''}`}
+                  style={{ height: 26, fontSize: 11 }}
+                  onClick={() => setAutoFollow((v) => !v)}
+                >
+                  Auto-Follow: {autoFollow ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              <div className={showDiagrams ? styles.timelineGrid : styles.timelineCompactGrid}>
+                {displayedSong.timeline.map((evt, idx) => {
+                  const shown = formatShownChord(evt.chord);
+                  const isActive = idx === activeTimelineIdx;
+                  const lowConf = evt.confidence < 0.55;
+
+                  return (
+                    <button
+                      key={`${evt.start}-${idx}`}
+                      ref={isActive ? activeCardRef : undefined}
+                      type="button"
+                      className={`${styles.ufretCard} ${isActive ? styles.ufretCardActive : ''} ${
+                        lowConf ? styles.ufretCardLowConf : ''
+                      }`}
+                      onClick={() => {
+                        if (audioRef.current) {
+                          audioRef.current.currentTime = evt.start;
+                          setAudioTime(evt.start);
+                        }
+                        handleSelectChord(shown, idx);
+                      }}
+                      title={`${formatTimeSec(evt.start)}–${formatTimeSec(evt.end)} (confidence ${Math.round(
+                        evt.confidence * 100,
+                      )}%)`}
+                    >
+                      <span className={styles.ufretChordTitle}>{shown}</span>
+                      {showDiagrams && renderInlineDiagram(shown)}
+                      <div className={styles.ufretMetaRow}>
+                        <span>{formatTimeSec(evt.start)}</span>
+                        <span>{evt.isUserEdited ? 'edited' : `${Math.round(evt.confidence * 100)}%`}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {editMode ? (
+            <div className={styles.editorBox}>
+              <textarea
+                className={styles.editorArea}
+                value={draftChordPro}
+                onChange={(e) => setDraftChordPro(e.target.value)}
+                aria-label="Editor ChordPro"
+              />
+              <div className={styles.controlGroup}>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}
+                  onClick={handleSaveEditor}
+                >
+                  Simpan Perubahan ke SQLite
+                </button>
+                <button
+                  type="button"
+                  className={styles.toggleBtn}
+                  onClick={() => {
+                    setDraftChordPro(songToChordPro(song));
+                    setEditMode(false);
+                  }}
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          ) : (
+            displayedSong.timeline.length === 0 &&
+            displayedSong.sections.map((section, secIdx) => (
+              <section key={`${section.name}-${secIdx}`} className={styles.sectionBlock}>
+                <div className={styles.sectionTitle}>{section.name}</div>
+                {section.instrumental ? (
+                  <div className={styles.instrumentalBars}>
+                    {section.lines.flatMap((line, lIdx) =>
+                      line.tokens
+                        .filter((t) => t.chord)
+                        .map((t, tIdx) => {
+                          const shown = formatShownChord(t.chord!);
+                          return (
+                            <button
+                              key={`${lIdx}-${tIdx}`}
+                              type="button"
+                              className={styles.ufretCard}
+                              onClick={() => handleSelectChord(shown)}
+                            >
+                              <span className={styles.ufretChordTitle}>{shown}</span>
+                              {showDiagrams && renderInlineDiagram(shown)}
+                            </button>
+                          );
+                        }),
+                    )}
+                  </div>
+                ) : (
+                  section.lines.map((line, lineIdx) => (
+                    <div key={lineIdx} className={styles.lyricLine}>
+                      {line.tokens.map((tok, tokIdx) => {
+                        const shown = tok.chord ? formatShownChord(tok.chord) : undefined;
+                        if (chordsOnly && !shown) return null;
+                        return (
+                          <span key={tokIdx} className={styles.token}>
+                            {shown ? (
+                              <button
+                                type="button"
+                                className={styles.chordBtn}
+                                onClick={() => handleSelectChord(shown)}
+                              >
+                                <span>{shown}</span>
+                                {showDiagrams && renderInlineDiagram(shown)}
+                              </button>
+                            ) : (
+                              <span className={styles.chordBtn} aria-hidden="true">
+                                {' '}
+                              </span>
+                            )}
+                            {!chordsOnly && (
+                              <span className={styles.lyricText}>{tok.lyric}</span>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
+              </section>
+            ))
+          )}
+        </div>
+      </div>
+
+      {selectedChord && activeVoicing && (
+        <div className={styles.popover} role="dialog" aria-label={`Detail chord ${selectedChord}`}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <strong className="mono" style={{ fontSize: 16 }}>
+                {selectedChord}
+              </strong>
+              <div style={{ fontSize: 11, color: 'var(--c-muted)' }}>{tuning.name}</div>
+            </div>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => setSelectedChord(null)}
+              aria-label="Tutup diagram chord"
+            >
+              <X size={13} />
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <ChordDiagramSvg
+              frets={activeVoicing.frets}
+              rootPc={activeVoicing.root}
+              tuning={tuning}
+              leftHanded={leftHanded}
+              size="md"
+              title={selectedChord}
+            />
+          </div>
+
+          {selectedTimelineIdx !== null && (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                type="text"
+                value={quickEditChord}
+                onChange={(e) => setQuickEditChord(e.target.value)}
+                aria-label="Koreksi chord segmen"
+                style={{
+                  flex: 1,
+                  height: 30,
+                  padding: '0 8px',
+                  borderRadius: 'var(--r-sm)',
+                  border: '1px solid var(--c-border)',
+                  background: 'var(--c-canvas)',
+                  fontFamily: 'var(--f-mono)',
+                  fontSize: 12,
+                }}
+              />
+              <button
+                type="button"
+                className={styles.toggleBtn}
+                style={{ height: 30 }}
+                onClick={handleApplyTimelineQuickEdit}
+              >
+                Koreksi
+              </button>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+            <button
+              type="button"
+              className={styles.toggleBtn}
+              onClick={() => strumMidiNotes(activeVoicing.midiNotes)}
+            >
+              <Volume2 size={14} /> Strum
+            </button>
+
+            {inspectedVoicings.length > 1 && (
+              <button
+                type="button"
+                className={styles.toggleBtn}
+                onClick={() => {
+                  const next = (voicingIdx + 1) % inspectedVoicings.length;
+                  setVoicingIdx(next);
+                  strumMidiNotes(inspectedVoicings[next].midiNotes);
+                }}
+              >
+                Form {voicingIdx + 1}/{inspectedVoicings.length}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={styles.toggleBtn}
+              onClick={() => onSaveChordToCollection(activeVoicing)}
+              title="Simpan ke Collections"
+            >
+              <BookmarkPlus size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <footer className={styles.bottomBar}>
+        {song.meta.audioPath ? (
+          <div className={styles.controlGroup} style={{ flex: '1 1 380px' }}>
+            <audio
+              ref={audioRef}
+              src={resolveAudioSrc(song.meta.audioPath) ?? undefined}
+              onLoadedMetadata={(e) => setAudioDuration(e.currentTarget.duration || 0)}
+              onTimeUpdate={(e) => {
+                const t = e.currentTarget.currentTime;
+                setAudioTime(t);
+                if (loopA !== null && loopB !== null && loopB > loopA && t >= loopB) {
+                  e.currentTarget.currentTime = loopA;
+                }
+              }}
+              onEnded={() => setAudioPlaying(false)}
+            />
+
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${audioPlaying ? styles.toggleBtnActive : ''}`}
+              onClick={() => {
+                const el = audioRef.current;
+                if (!el) return;
+                if (audioPlaying) {
+                  el.pause();
+                  setAudioPlaying(false);
+                } else {
+                  void el.play();
+                  setAudioPlaying(true);
+                }
+              }}
+            >
+              {audioPlaying ? <Pause size={14} /> : <Play size={14} />}
+              {audioPlaying ? 'Pause' : 'Play Audio'}
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={audioDuration || 1}
+              step={0.1}
+              value={audioTime}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setAudioTime(next);
+                if (audioRef.current) audioRef.current.currentTime = next;
+              }}
+              aria-label="Posisi audio"
+              style={{ flex: 1, minWidth: 120 }}
+            />
+
+            <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
+              {formatTimeSec(audioTime)} / {formatTimeSec(audioDuration)}
+            </span>
+
+            <select
+              className={styles.toggleBtn}
+              value={playbackRate}
+              onChange={(e) => setPlaybackRate(Number(e.target.value))}
+              aria-label="Kecepatan audio"
+            >
+              <option value={0.5}>0.5x</option>
+              <option value={0.75}>0.75x</option>
+              <option value={1}>1.0x</option>
+              <option value={1.25}>1.25x</option>
+            </select>
+
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${loopA !== null && loopB !== null ? styles.toggleBtnActive : ''}`}
+              onClick={() => {
+                if (loopA === null) setLoopA(audioTime);
+                else if (loopB === null) setLoopB(Math.max(loopA + 1, audioTime));
+                else {
+                  setLoopA(null);
+                  setLoopB(null);
+                }
+              }}
+              title="Set A-B Loop (klik 1: A, klik 2: B, klik 3: Reset)"
+            >
+              <Repeat size={13} />
+              {loopA === null
+                ? 'Loop'
+                : loopB === null
+                  ? `A:${formatTimeSec(loopA)}`
+                  : `${formatTimeSec(loopA)}–${formatTimeSec(loopB)}`}
+            </button>
+          </div>
+        ) : (
+          <div className={styles.controlGroup}>
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${autoScrollOn ? styles.toggleBtnActive : ''}`}
+              onClick={() => setAutoScrollOn((v) => !v)}
+            >
+              {autoScrollOn ? <Pause size={14} /> : <Play size={14} />}
+              Auto-Scroll
+            </button>
+
+            <div className={styles.pillControl}>
+              <span>Speed</span>
+              <input
+                type="range"
+                min={1}
+                max={10}
+                value={scrollSpeed}
+                onChange={(e) => setScrollSpeed(Number(e.target.value))}
+                aria-label="Kecepatan auto-scroll"
+                style={{ width: 80 }}
+              />
+              <span className="mono">{scrollSpeed}x</span>
+            </div>
+          </div>
+        )}
+
+        <div className={styles.controlGroup}>
+          <div className={styles.pillControl}>
+            <span>BPM</span>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => setBpm((b) => Math.max(40, b - 2))}
+              aria-label="Kurangi BPM"
+            >
+              -
+            </button>
+            <span className="mono" style={{ minWidth: 32, textAlign: 'center' }}>
+              {Math.round(bpm)}
+            </span>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => setBpm((b) => Math.min(240, b + 2))}
+              aria-label="Tambah BPM"
+            >
+              +
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className={`${styles.toggleBtn} ${metronomeOn ? styles.toggleBtnActive : ''}`}
+            onClick={() => setMetronomeOn((v) => !v)}
+          >
+            {metronomeOn ? <Pause size={14} /> : <Play size={14} />}
+            Metronome
+          </button>
+
+          <div className={styles.beatDots} aria-hidden="true">
+            {[0, 1, 2, 3].map((beat) => (
+              <span
+                key={beat}
+                className={`${styles.beatDot} ${
+                  activeBeat === beat
+                    ? beat === 0
+                      ? styles.beatDotAccent
+                      : styles.beatDotActive
+                    : ''
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""
+Kordora Audio Analyzer:
+- High-Accuracy AI Mode: Hugging Face `puar-playground/btc-chord` (Bi-Directional Transformer, 170 chords)
+- Fast Fallback Mode: ffmpeg + numpy beat-synchronous chroma DSP
+Outputs JSON to stdout.
+"""
+
+import json
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+import numpy as np
+
+NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+MINOR_PROFILE = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+MAJOR_PROFILE /= np.linalg.norm(MAJOR_PROFILE)
+MINOR_PROFILE /= np.linalg.norm(MINOR_PROFILE)
+
+CHORD_TEMPLATES = {
+    "": np.array([1.0, 0.0, 0.0, 0.0, 0.85, 0.0, 0.0, 0.75, 0.0, 0.0, 0.0, 0.0]),
+    "m": np.array([1.0, 0.0, 0.0, 0.85, 0.0, 0.0, 0.0, 0.75, 0.0, 0.0, 0.0, 0.0]),
+    "7": np.array([1.0, 0.0, 0.0, 0.0, 0.80, 0.0, 0.0, 0.65, 0.0, 0.0, 0.60, 0.0]),
+    "m7": np.array([1.0, 0.0, 0.0, 0.80, 0.0, 0.0, 0.0, 0.65, 0.0, 0.0, 0.60, 0.0]),
+    "maj7": np.array([1.0, 0.0, 0.0, 0.0, 0.80, 0.0, 0.0, 0.65, 0.0, 0.0, 0.0, 0.60]),
+    "sus4": np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.80, 0.0, 0.75, 0.0, 0.0, 0.0, 0.0]),
+    "dim": np.array([1.0, 0.0, 0.0, 0.85, 0.0, 0.0, 0.80, 0.0, 0.0, 0.0, 0.0, 0.0]),
+}
+
+HARTE_QUALITY_MAP = {
+    "maj": "",
+    "min": "m",
+    "dim": "dim",
+    "aug": "aug",
+    "7": "7",
+    "maj7": "maj7",
+    "min7": "m7",
+    "minmaj7": "mMaj7",
+    "dim7": "dim7",
+    "hdim7": "m7b5",
+    "maj6": "6",
+    "min6": "m6",
+    "sus2": "sus2",
+    "sus4": "sus4",
+    "9": "9",
+    "maj9": "maj9",
+    "min9": "m9",
+}
+
+
+def harte_to_guitar_chord(harte: str) -> str:
+    raw = (harte or "").strip()
+    if not raw or raw in ("N", "X", "N.C."):
+        return "N.C."
+    if ":" not in raw:
+        return raw.split("/")[0]
+    root, rest = raw.split(":", 1)
+    qual_part = rest.split("(")[0].split("/")[0].strip()
+    suffix = HARTE_QUALITY_MAP.get(qual_part, qual_part)
+    return f"{root}{suffix}"
+
+
+def decode_audio_pcm(audio_path: str, sr: int = 22050) -> np.ndarray:
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        audio_path,
+        "-ac",
+        "1",
+        "-ar",
+        str(sr),
+        "-f",
+        "s16le",
+        "-",
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if proc.returncode != 0 or not proc.stdout:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg failed to decode audio: {err}")
+    return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def compute_stft_features(samples: np.ndarray, sr: int = 22050, n_fft: int = 4096, hop: int = 1024):
+    window = np.hanning(n_fft).astype(np.float32)
+    n_frames = max(1, 1 + (len(samples) - n_fft) // hop)
+    frames = np.lib.stride_tricks.as_strided(
+        samples,
+        shape=(n_frames, n_fft),
+        strides=(samples.strides[0] * hop, samples.strides[0]),
+    )
+    mag = np.abs(np.fft.rfft(frames * window, axis=1))
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / sr)
+
+    log_mag = np.log1p(mag * 10.0)
+    flux = np.maximum(0.0, np.diff(log_mag, axis=0, prepend=log_mag[:1])).sum(axis=1)
+
+    chroma = np.zeros((n_frames, 12), dtype=np.float32)
+    bass_chroma = np.zeros((n_frames, 12), dtype=np.float32)
+
+    valid_mask = (freqs >= 55.0) & (freqs <= 2400.0)
+    valid_idx = np.where(valid_mask)[0]
+    valid_freqs = freqs[valid_idx]
+    midi_floats = 69.0 + 12.0 * np.log2(valid_freqs / 440.0)
+    pcs = np.round(midi_floats).astype(int) % 12
+
+    for idx, pc, freq in zip(valid_idx, pcs, valid_freqs):
+        energy = mag[:, idx] ** 1.3
+        if freq >= 110.0:
+            chroma[:, pc] += energy
+        if freq <= 230.0:
+            bass_chroma[:, pc] += energy
+
+    return chroma, bass_chroma, flux
+
+
+def estimate_bpm(flux: np.ndarray, sr: int = 22050, hop: int = 1024) -> float:
+    fps = sr / hop
+    env = flux - np.mean(flux)
+    if np.allclose(env, 0):
+        return 120.0
+
+    min_lag = max(1, int(round(fps * 60.0 / 210.0)))
+    max_lag = min(len(env) // 2, int(round(fps * 60.0 / 45.0)))
+    if max_lag <= min_lag:
+        return 120.0
+
+    acf = np.correlate(env, env, mode="full")[len(env) - 1 :]
+    scores = []
+    for lag in range(min_lag, max_lag + 1):
+        bpm = 60.0 * fps / lag
+        prior = math.exp(-0.5 * ((math.log2(bpm / 100.0)) / 0.55) ** 2)
+        scores.append((acf[lag] * prior, bpm))
+
+    best_idx = max(range(len(scores)), key=lambda i: scores[i][0])
+    best_lag = min_lag + best_idx
+    best_bpm = scores[best_idx][1]
+
+    if 0 < best_idx < len(scores) - 1:
+        y0 = float(acf[best_lag - 1])
+        y1 = float(acf[best_lag])
+        y2 = float(acf[best_lag + 1])
+        denom = y0 - 2.0 * y1 + y2
+        if abs(denom) > 1e-9:
+            delta = max(-0.5, min(0.5, 0.5 * (y0 - y2) / denom))
+            best_bpm = 60.0 * fps / (best_lag + delta)
+
+    if best_bpm > 145.0:
+        half_bpm = best_bpm / 2.0
+        half_lag = int(round(60.0 * fps / half_bpm))
+        if min_lag <= half_lag <= max_lag and acf[half_lag] > 0.55 * acf[best_lag]:
+            best_bpm = half_bpm
+
+    return round(best_bpm, 1)
+
+
+def estimate_beat_phase(flux: np.ndarray, bpm: float, sr: int = 22050, hop: int = 1024) -> float:
+    fps = sr / hop
+    beat_frames = (60.0 / max(40.0, bpm)) * fps
+    best_phase = 0.0
+    best_energy = -1.0
+    for i in range(24):
+        phase_frames = (i / 24) * beat_frames
+        indices = np.arange(phase_frames, len(flux), beat_frames).astype(int)
+        indices = indices[indices < len(flux)]
+        if len(indices) == 0:
+            continue
+        energy = float(np.mean(flux[indices]))
+        if energy > best_energy:
+            best_energy = energy
+            best_phase = phase_frames / fps
+    return round(best_phase, 3)
+
+
+def detect_key(global_chroma: np.ndarray) -> tuple[int, str, str]:
+    vec = global_chroma / (np.linalg.norm(global_chroma) + 1e-8)
+    best_corr = -1.0
+    best_root = 0
+    best_mode = "major"
+
+    for root in range(12):
+        c_maj = float(np.dot(vec, np.roll(MAJOR_PROFILE, root)))
+        c_min = float(np.dot(vec, np.roll(MINOR_PROFILE, root)))
+        if c_maj > best_corr:
+            best_corr, best_root, best_mode = c_maj, root, "major"
+        if c_min > best_corr:
+            best_corr, best_root, best_mode = c_min, root, "minor"
+
+    key_label = NOTE_NAMES[best_root] if best_mode == "major" else f"{NOTE_NAMES[best_root]}m"
+    return best_root, best_mode, key_label
+
+
+def run_btc_transformer(samples: np.ndarray, bpm: float) -> list[dict] | None:
+    try:
+        from transformers import AutoModel
+    except ImportError:
+        return None
+
+    model = AutoModel.from_pretrained(
+        "puar-playground/btc-chord",
+        trust_remote_code=True,
+    )
+    raw_preds = model.predict(samples)
+
+    beat_dur = 60.0 / max(40.0, bpm)
+    timeline: list[dict] = []
+
+    for seg in raw_preds:
+        start = round(float(seg["start"]), 2)
+        end = round(float(seg["end"]), 2)
+        if end - start < 0.25:
+            continue
+        chord = harte_to_guitar_chord(seg["chord"])
+        if chord == "N.C." and timeline:
+            continue
+        beat_num = max(1, int(round(start / beat_dur)) + 1)
+
+        if timeline and timeline[-1]["chord"] == chord:
+            timeline[-1]["end"] = end
+        else:
+            timeline.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "chord": chord,
+                    "beat": beat_num,
+                    "confidence": 0.88,
+                }
+            )
+    return timeline
+
+
+def diatonic_chord_set(key_root: int, mode: str) -> set[str]:
+    if mode == "major":
+        specs = [(0, ""), (2, "m"), (4, "m"), (5, ""), (7, ""), (7, "7"), (9, "m")]
+    else:
+        specs = [(0, "m"), (3, ""), (5, "m"), (7, "m"), (7, ""), (8, ""), (10, "")]
+    return {f"{NOTE_NAMES[(key_root + iv) % 12]}{suf}" for iv, suf in specs}
+
+
+def run_dsp_fallback(
+    chroma: np.ndarray,
+    bass_chroma: np.ndarray,
+    duration_sec: float,
+    bpm: float,
+    phase_sec: float,
+    key_root: int,
+    key_mode: str,
+    sr: int = 22050,
+    hop: int = 1024,
+) -> list[dict]:
+    fps = sr / hop
+    beat_dur = 60.0 / max(40.0, bpm)
+    step_dur = beat_dur * 2.0
+    n_steps = max(1, int(math.ceil(max(0.0, duration_sec - phase_sec) / step_dur)))
+    diatonic = diatonic_chord_set(key_root, key_mode)
+
+    catalog = []
+    for root in range(12):
+        for suf, tmpl in CHORD_TEMPLATES.items():
+            label = f"{NOTE_NAMES[root]}{suf}"
+            rotated = np.roll(tmpl, root)
+            contrast = np.where(rotated > 0, rotated, -0.40)
+            norm_tmpl = contrast / (np.linalg.norm(rotated) + 1e-8)
+            catalog.append((label, norm_tmpl, root, suf))
+
+    n_states = len(catalog)
+    emission = np.zeros((n_steps, n_states), dtype=np.float32)
+
+    for s_idx in range(n_steps):
+        t0 = phase_sec + s_idx * step_dur
+        t1 = min(duration_sec, phase_sec + (s_idx + 1) * step_dur)
+        f0 = min(len(chroma) - 1, int(t0 * fps))
+        f1 = max(f0 + 1, min(len(chroma), int(t1 * fps)))
+        norm_c = np.mean(chroma[f0:f1], axis=0)
+        norm_c = norm_c / (np.linalg.norm(norm_c) + 1e-8)
+        norm_b = np.mean(bass_chroma[f0:f1], axis=0)
+        norm_b = norm_b / (np.linalg.norm(norm_b) + 1e-8)
+
+        for c_idx, (label, tmpl, root, suf) in enumerate(catalog):
+            sim = float(np.dot(norm_c, tmpl))
+            bass_bonus = 0.30 * float(norm_b[root])
+            diatonic_bonus = 0.16 if label in diatonic else 0.0
+            simplicity = 0.14 if suf in ("", "m") else (0.06 if suf in ("7", "m7") else 0.0)
+            emission[s_idx, c_idx] = sim + bass_bonus + diatonic_bonus + simplicity
+
+    dp = np.zeros_like(emission)
+    back = np.zeros((n_steps, n_states), dtype=np.int32)
+    dp[0] = emission[0]
+    for t in range(1, n_steps):
+        prev_best_idx = int(np.argmax(dp[t - 1]))
+        prev_best_val = dp[t - 1, prev_best_idx]
+        for s in range(n_states):
+            stay_val = dp[t - 1, s] + 0.09
+            if stay_val >= prev_best_val:
+                dp[t, s] = stay_val + emission[t, s]
+                back[t, s] = s
+            else:
+                dp[t, s] = prev_best_val + emission[t, s]
+                back[t, s] = prev_best_idx
+
+    path = [0] * n_steps
+    path[-1] = int(np.argmax(dp[-1]))
+    for t in range(n_steps - 1, 0, -1):
+        path[t - 1] = int(back[t, path[t]])
+
+    timeline = []
+    for s_idx, c_idx in enumerate(path):
+        label = catalog[c_idx][0]
+        conf = max(0.35, min(0.95, round(float(emission[s_idx, c_idx]) / 1.15, 2)))
+        t0 = round(phase_sec + s_idx * step_dur, 2)
+        t1 = round(min(duration_sec, phase_sec + (s_idx + 1) * step_dur), 2)
+        if timeline and timeline[-1]["chord"] == label:
+            timeline[-1]["end"] = t1
+        else:
+            timeline.append(
+                {"start": t0, "end": t1, "chord": label, "beat": s_idx * 2 + 1, "confidence": conf}
+            )
+    return timeline
+
+
+def analyze(audio_path: str) -> dict:
+    samples = decode_audio_pcm(audio_path, sr=22050)
+    duration_sec = len(samples) / 22050.0
+    chroma, bass_chroma, flux = compute_stft_features(samples, sr=22050)
+    bpm = estimate_bpm(flux, sr=22050)
+    phase_sec = estimate_beat_phase(flux, bpm, sr=22050)
+    _, key_mode, key_label = detect_key(np.sum(chroma, axis=0))
+    key_root = NOTE_NAMES.index(key_label.rstrip("m"))
+
+    btc_timeline = run_btc_transformer(samples, bpm)
+    if btc_timeline is not None and len(btc_timeline) > 0:
+        engine = "btc-transformer"
+        timeline = btc_timeline
+    else:
+        engine = "dsp-fallback"
+        timeline = run_dsp_fallback(
+            chroma, bass_chroma, duration_sec, bpm, phase_sec, key_root, key_mode
+        )
+
+    return {
+        "engine": engine,
+        "durationSec": round(duration_sec, 2),
+        "bpm": bpm,
+        "key": key_label,
+        "timeSig": "4/4",
+        "timeline": timeline,
+    }
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(json.dumps({"error": "Usage: analyze_audio.py <audio_path>"}))
+        sys.exit(1)
+    audio_path = str(Path(sys.argv[1]))
+    try:
+        result = analyze(audio_path)
+        print(json.dumps(result))
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

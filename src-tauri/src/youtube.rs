@@ -1,0 +1,384 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter};
+
+use crate::db::Database;
+use crate::error::{KordoraError, KordoraResult};
+use crate::models::{SaveSongInput, SongRecord};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaToolStatus {
+    pub yt_dlp: bool,
+    pub ffmpeg: bool,
+    pub yt_dlp_version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubeProgressEvent {
+    pub stage: String,
+    pub percent: u8,
+    pub message: String,
+}
+
+#[derive(Default)]
+pub struct YoutubeImportState {
+    active_pid: Mutex<Option<u32>>,
+    cancelled: AtomicBool,
+}
+
+impl YoutubeImportState {
+    pub fn reset(&self) {
+        self.cancelled.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.active_pid.lock() {
+            *guard = None;
+        }
+    }
+
+    pub fn set_pid(&self, pid: Option<u32>) {
+        if let Ok(mut guard) = self.active_pid.lock() {
+            *guard = pid;
+        }
+    }
+
+    pub fn cancel(&self) -> bool {
+        self.cancelled.store(true, Ordering::SeqCst);
+        let pid = self.active_pid.lock().ok().and_then(|mut g| g.take());
+        if let Some(pid) = pid {
+            kill_process(pid);
+            return true;
+        }
+        false
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct YtDlpMetadata {
+    id: Option<String>,
+    title: Option<String>,
+    uploader: Option<String>,
+    artist: Option<String>,
+    duration: Option<f64>,
+    webpage_url: Option<String>,
+}
+
+fn new_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+fn kill_process(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = new_command("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = new_command("kill")
+            .args(["-9", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+pub fn is_valid_youtube_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("youtube.com/") || lower.contains("youtu.be/")
+}
+
+pub fn check_media_tools() -> MediaToolStatus {
+    let yt_out = new_command("yt-dlp").arg("--version").output();
+    let (yt_dlp, yt_dlp_version) = match yt_out {
+        Ok(out) if out.status.success() => (
+            true,
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        ),
+        _ => (false, String::new()),
+    };
+
+    let ffmpeg = new_command("ffmpeg")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    MediaToolStatus {
+        yt_dlp,
+        ffmpeg,
+        yt_dlp_version,
+    }
+}
+
+fn emit_progress(app: &AppHandle, stage: &str, percent: u8, message: impl Into<String>) {
+    let _ = app.emit(
+        "youtube-progress",
+        YoutubeProgressEvent {
+            stage: stage.to_string(),
+            percent,
+            message: message.into(),
+        },
+    );
+}
+
+fn compute_sha256(path: &Path) -> KordoraResult<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0_u8; 8192];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn find_downloaded_audio(media_dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(media_dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(ext.as_str(), "m4a" | "mp3" | "opus" | "webm" | "wav") {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+pub fn import_youtube_song(
+    app: &AppHandle,
+    db: &Database,
+    state: &YoutubeImportState,
+    media_root: &Path,
+    url: &str,
+) -> KordoraResult<SongRecord> {
+    let clean_url = url.trim();
+    if !is_valid_youtube_url(clean_url) {
+        return Err(KordoraError::InvalidInput(
+            "URL harus berasal dari youtube.com atau youtu.be".to_string(),
+        ));
+    }
+
+    state.reset();
+    emit_progress(app, "metadata", 10, "Mengambil informasi video YouTube...");
+
+    let meta_child = new_command("yt-dlp")
+        .args([
+            "--dump-single-json",
+            "--no-playlist",
+            "--no-warnings",
+            clean_url,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan yt-dlp: {e}")))?;
+
+    state.set_pid(Some(meta_child.id()));
+    let meta_output = meta_child.wait_with_output()?;
+    state.set_pid(None);
+
+    if state.is_cancelled() {
+        return Err(KordoraError::InvalidInput(
+            "Import YouTube dibatalkan oleh pengguna".to_string(),
+        ));
+    }
+
+    if !meta_output.status.success() {
+        let err_txt = String::from_utf8_lossy(&meta_output.stderr);
+        return Err(KordoraError::InvalidInput(format!(
+            "yt-dlp gagal membaca metadata: {}",
+            err_txt.lines().last().unwrap_or("unknown error")
+        )));
+    }
+
+    let meta: YtDlpMetadata = serde_json::from_slice(&meta_output.stdout)?;
+    let yt_id = meta.id.unwrap_or_else(|| "track".to_string());
+    let song_id = format!("yt-{yt_id}");
+    let title = meta
+        .title
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("YouTube {yt_id}"));
+    let artist = meta
+        .artist
+        .or(meta.uploader)
+        .unwrap_or_else(|| "YouTube".to_string());
+    let duration_ms = meta.duration.map(|d| (d * 1000.0).round() as i64).unwrap_or(0);
+    let source_url = meta.webpage_url.unwrap_or_else(|| clean_url.to_string());
+
+    let song_media_dir = media_root.join(&song_id);
+    std::fs::create_dir_all(&song_media_dir)?;
+
+    emit_progress(
+        app,
+        "downloading",
+        40,
+        format!("Mengunduh audio: {title}..."),
+    );
+
+    let output_tpl = song_media_dir.join("audio.%(ext)s");
+    let dl_child = new_command("yt-dlp")
+        .args([
+            "-x",
+            "--audio-format",
+            "m4a",
+            "--audio-quality",
+            "0",
+            "--no-playlist",
+            "--no-part",
+            "--no-warnings",
+            "-o",
+            &output_tpl.to_string_lossy(),
+            clean_url,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan yt-dlp: {e}")))?;
+
+    state.set_pid(Some(dl_child.id()));
+    let dl_output = dl_child.wait_with_output()?;
+    state.set_pid(None);
+
+    if state.is_cancelled() {
+        let _ = std::fs::remove_dir_all(&song_media_dir);
+        return Err(KordoraError::InvalidInput(
+            "Unduhan YouTube dibatalkan".to_string(),
+        ));
+    }
+
+    if !dl_output.status.success() {
+        let err_txt = String::from_utf8_lossy(&dl_output.stderr);
+        return Err(KordoraError::InvalidInput(format!(
+            "yt-dlp gagal mengunduh audio: {}",
+            err_txt.lines().last().unwrap_or("unknown error")
+        )));
+    }
+
+    emit_progress(app, "saving", 85, "Menyimpan metadata & hash lokal...");
+
+    let audio_file = find_downloaded_audio(&song_media_dir).ok_or_else(|| {
+        KordoraError::NotFound("File audio hasil unduhan tidak ditemukan".to_string())
+    })?;
+    let audio_hash = compute_sha256(&audio_file)?;
+    let audio_path_str = audio_file.display().to_string();
+
+    let song_json = serde_json::json!({
+        "formatVersion": "1.0",
+        "meta": {
+            "title": title,
+            "artist": artist,
+            "defaultKey": "C",
+            "defaultBpm": 120,
+            "defaultTimeSig": "4/4",
+            "capo": 0,
+            "source": "youtube",
+            "sourceUrl": source_url,
+            "audioPath": audio_path_str,
+            "audioHash": audio_hash,
+        },
+        "tempoAndKeyMap": [
+            { "startTime": 0, "bpm": 120, "timeSig": "4/4", "key": "C" }
+        ],
+        "timeline": [],
+        "sections": [
+            {
+                "name": "Audio Track",
+                "instrumental": true,
+                "lines": [
+                    {
+                        "tokens": [
+                            { "chord": "C", "lyric": "" },
+                            { "chord": "G", "lyric": "" },
+                            { "chord": "Am", "lyric": "" },
+                            { "chord": "F", "lyric": "" }
+                        ]
+                    }
+                ]
+            }
+        ]
+    });
+
+    let saved = db.save_song(&SaveSongInput {
+        id: song_id.clone(),
+        title,
+        artist,
+        default_key: "C".to_string(),
+        default_bpm: 120.0,
+        default_time_sig: "4/4".to_string(),
+        capo: 0,
+        duration_ms,
+        source_type: "youtube".to_string(),
+        source_url,
+        audio_path: audio_path_str,
+        audio_hash,
+        stems_dir: String::new(),
+        analysis_status: "pending".to_string(),
+        last_analyzed_at: None,
+        song_json: serde_json::to_string(&song_json)?,
+        lyrics_text: String::new(),
+    })?;
+
+    emit_progress(app, "analyzing", 78, "Menganalisis BPM, Key & Chord...");
+    let app_data_dir = media_root.parent().unwrap_or(media_root);
+    let final_record = match crate::analyzer::analyze_and_update_song(db, app_data_dir, &song_id) {
+        Ok(analyzed) => analyzed,
+        Err(_) => saved,
+    };
+
+    emit_progress(app, "done", 100, "Audio & chord siap di Song Studio!");
+    Ok(final_record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_youtube_urls_strictly() {
+        assert!(is_valid_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(is_valid_youtube_url("https://youtu.be/dQw4w9WgXcQ"));
+        assert!(!is_valid_youtube_url("https://example.com/audio.mp3"));
+        assert!(!is_valid_youtube_url("file:///etc/passwd"));
+        assert!(!is_valid_youtube_url("not-a-url"));
+    }
+}

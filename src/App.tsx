@@ -1,0 +1,346 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Sidebar, type StudioRoute } from './components/Sidebar';
+import { TUNING_PRESETS } from './domain/constants';
+import { parseChordProToSong } from './domain/songFormat';
+import type { ChordVoicing, KordoraSong } from './domain/types';
+import {
+  buildSaveSongInput,
+  kordoraApi,
+  type AppInfo,
+  type ChordCollectionItem,
+  type PracticeLogRecord,
+  type SongRecord,
+  type SongSummary,
+} from './lib/kordoraApi';
+import { ChordLabView } from './views/ChordLabView';
+import { CollectionsView } from './views/CollectionsView';
+import { LibraryView } from './views/LibraryView';
+import { PracticeView } from './views/PracticeView';
+import { SongStudioView } from './views/SongStudioView';
+import styles from './App.module.css';
+
+const ROUTE_TITLES: Record<StudioRoute, { title: string; subtitle: string }> = {
+  library: {
+    title: 'Library & Import',
+    subtitle: 'Local-first lagu, ChordPro, dan intake audio AI',
+  },
+  studio: {
+    title: 'Song Studio',
+    subtitle: 'Capo, Transpose, Auto-Scroll, Metronome & Chord Inspector',
+  },
+  lab: {
+    title: 'Chord & Fretboard Lab',
+    subtitle: 'Voicing, Scale Explorer, Reverse Finder & Tuner',
+  },
+  collections: {
+    title: 'Collections',
+    subtitle: 'Chord favorit & custom voicing tersimpan',
+  },
+  practice: {
+    title: 'Practice & Insights',
+    subtitle: 'Jurnal latihan & grass heatmap OKLCH',
+  },
+};
+
+export function App() {
+  const [route, setRoute] = useState<StudioRoute>('library');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [leftHanded, setLeftHanded] = useState(false);
+  const [tuningId, setTuningId] = useState('standard');
+
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [songs, setSongs] = useState<SongSummary[]>([]);
+  const [loadingSongs, setLoadingSongs] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeSongId, setActiveSongId] = useState<string | null>(null);
+  const [activeSong, setActiveSong] = useState<KordoraSong | null>(null);
+  const [collections, setCollections] = useState<ChordCollectionItem[]>([]);
+  const [practiceLogs, setPracticeLogs] = useState<PracticeLogRecord[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const tuning = TUNING_PRESETS[tuningId] ?? TUNING_PRESETS.standard;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  // Initial load from SQLite (or browser fallback)
+  useEffect(() => {
+    let active = true;
+    async function init() {
+      try {
+        const [info, initialSongs, savedChords, logs, settings] = await Promise.all([
+          kordoraApi.getAppInfo(),
+          kordoraApi.ensureStarterData(),
+          kordoraApi.listChordCollections(),
+          kordoraApi.listPracticeLogs(),
+          kordoraApi.getSettings(),
+        ]);
+        if (!active) return;
+        setAppInfo(info);
+        setSongs(initialSongs);
+        setCollections(savedChords);
+        setPracticeLogs(logs);
+
+        for (const entry of settings) {
+          try {
+            const val = JSON.parse(entry.valueJson);
+            if (entry.key === 'theme' && (val === 'light' || val === 'dark')) setTheme(val);
+            if (entry.key === 'leftHanded' && typeof val === 'boolean') setLeftHanded(val);
+            if (entry.key === 'tuningId' && typeof val === 'string' && TUNING_PRESETS[val]) {
+              setTuningId(val);
+            }
+          } catch {
+            // Ignore malformed individual setting
+          }
+        }
+
+        if (initialSongs.length > 0) {
+          const first = await kordoraApi.getSong(initialSongs[0].id);
+          if (!active) return;
+          setActiveSongId(first.id);
+          setActiveSong(JSON.parse(first.songJson) as KordoraSong);
+        }
+      } catch (err) {
+        console.error('Failed to bootstrap Kordora:', err);
+      } finally {
+        if (active) setLoadingSongs(false);
+      }
+    }
+    void init();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // FTS5 search
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      const results = await kordoraApi.searchSongs(searchQuery);
+      if (active) setSongs(results);
+    }, 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const handleToggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    void kordoraApi.saveSetting('theme', next);
+  };
+
+  const handleToggleLeftHanded = () => {
+    const next = !leftHanded;
+    setLeftHanded(next);
+    void kordoraApi.saveSetting('leftHanded', next);
+    showToast(next ? 'Mode Kidal (Left-Handed) aktif' : 'Mode Kanan (Right-Handed) aktif');
+  };
+
+  const handleChangeTuning = (presetId: string) => {
+    setTuningId(presetId);
+    void kordoraApi.saveSetting('tuningId', presetId);
+  };
+
+  const handleOpenSong = async (songId: string) => {
+    const rec = await kordoraApi.getSong(songId);
+    setActiveSongId(rec.id);
+    setActiveSong(JSON.parse(rec.songJson) as KordoraSong);
+    setRoute('studio');
+  };
+
+  const handleCreateSong = async (songId: string, rawChordPro: string) => {
+    const parsed = parseChordProToSong(rawChordPro);
+    await kordoraApi.saveSong(buildSaveSongInput(songId, parsed));
+    const updatedList = await kordoraApi.searchSongs(searchQuery);
+    setSongs(updatedList);
+    setActiveSongId(songId);
+    setActiveSong(parsed);
+    setRoute('studio');
+    showToast(`"${parsed.meta.title}" tersimpan`);
+  };
+
+  const handleYoutubeImported = async (record: SongRecord) => {
+    const updatedList = await kordoraApi.searchSongs(searchQuery);
+    setSongs(updatedList);
+    setActiveSongId(record.id);
+    setActiveSong(JSON.parse(record.songJson) as KordoraSong);
+    setRoute('studio');
+    showToast(`Audio "${record.title}" siap (${record.defaultKey}, ${Math.round(record.defaultBpm)} BPM)`);
+  };
+
+  const handleAnalyzeSong = async (songId: string) => {
+    const updated = await kordoraApi.analyzeSongAudio(songId);
+    setActiveSong(JSON.parse(updated.songJson) as KordoraSong);
+    setSongs(await kordoraApi.searchSongs(searchQuery));
+    showToast(`Analisis selesai: Key ${updated.defaultKey}, ${Math.round(updated.defaultBpm)} BPM`);
+  };
+
+  const handleSaveSongEdit = async (songId: string, updated: KordoraSong) => {
+    await kordoraApi.saveSong(buildSaveSongInput(songId, updated));
+    setActiveSong(updated);
+    setSongs(await kordoraApi.searchSongs(searchQuery));
+    showToast('Perubahan sheet tersimpan ke SQLite');
+  };
+
+  const handleDeleteSong = async (songId: string) => {
+    await kordoraApi.deleteSong(songId);
+    setSongs(await kordoraApi.searchSongs(searchQuery));
+    if (activeSongId === songId) {
+      setActiveSongId(null);
+      setActiveSong(null);
+    }
+    showToast('Lagu dihapus');
+  };
+
+  const handleSaveChord = async (voicing: ChordVoicing) => {
+    const id = `chord-${voicing.name}-${voicing.frets.join('-')}-${tuning.id}`;
+    await kordoraApi.saveChordCollection({
+      id,
+      name: voicing.name,
+      fretsJson: JSON.stringify(voicing.frets),
+      tuningJson: JSON.stringify(tuning.midi),
+      notes: `${tuning.name} • ${voicing.source}`,
+    });
+    setCollections(await kordoraApi.listChordCollections());
+    showToast(`${voicing.name} disimpan ke Collections`);
+  };
+
+  const handleDeleteChord = async (id: string) => {
+    await kordoraApi.deleteChordCollection(id);
+    setCollections(await kordoraApi.listChordCollections());
+    showToast('Chord dihapus dari Collections');
+  };
+
+  const handleAddPracticeLog = async (input: {
+    dateStr: string;
+    durationSec: number;
+    drillName: string;
+    journalNote: string;
+  }) => {
+    await kordoraApi.addPracticeLog({
+      id: `log-${Date.now()}`,
+      songId: activeSongId,
+      ...input,
+    });
+    setPracticeLogs(await kordoraApi.listPracticeLogs());
+    showToast('Sesi latihan dicatat (+1)');
+  };
+
+  const headerMeta = ROUTE_TITLES[route];
+
+  return (
+    <div className={styles.shell}>
+      {!focusMode && (
+        <Sidebar
+          route={route}
+          onSelectRoute={setRoute}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          leftHanded={leftHanded}
+          onToggleLeftHanded={handleToggleLeftHanded}
+        />
+      )}
+
+      <main className={styles.main}>
+        <header className={styles.header}>
+          <div className={styles.headerLeft}>
+            <h1 className={styles.headerTitle}>{headerMeta.title}</h1>
+            <span className={styles.headerSub}>{headerMeta.subtitle}</span>
+          </div>
+
+          <div className={styles.headerRight}>
+            {focusMode && (
+              <button
+                type="button"
+                className={styles.focusRestoreBtn}
+                onClick={() => setFocusMode(false)}
+              >
+                Tampilkan Sidebar
+              </button>
+            )}
+            <span className={styles.pill}>{tuning.labels.join(' ')}</span>
+            {leftHanded && <span className={styles.pill}>Left-Handed</span>}
+            {appInfo && <span className={styles.pill}>v{appInfo.version}</span>}
+          </div>
+        </header>
+
+        <div className={styles.viewport}>
+          {route === 'library' && (
+            <LibraryView
+              songs={songs}
+              loading={loadingSongs}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              onOpenSong={handleOpenSong}
+              onCreateSong={handleCreateSong}
+              onYoutubeImported={handleYoutubeImported}
+              onDeleteSong={handleDeleteSong}
+              storageMode={appInfo?.storageMode ?? 'local-only'}
+            />
+          )}
+
+          {route === 'studio' && (
+            <SongStudioView
+              songId={activeSongId}
+              song={activeSong}
+              tuning={tuning}
+              leftHanded={leftHanded}
+              focusMode={focusMode}
+              onToggleFocusMode={() => setFocusMode((f) => !f)}
+              onSaveSongEdit={handleSaveSongEdit}
+              onAnalyzeAudio={handleAnalyzeSong}
+              onSaveChordToCollection={handleSaveChord}
+              onGoToLibrary={() => setRoute('library')}
+            />
+          )}
+
+          {route === 'lab' && (
+            <ChordLabView
+              tuning={tuning}
+              onChangeTuning={handleChangeTuning}
+              leftHanded={leftHanded}
+              onSaveChord={handleSaveChord}
+            />
+          )}
+
+          {route === 'collections' && (
+            <CollectionsView
+              items={collections}
+              leftHanded={leftHanded}
+              onDelete={handleDeleteChord}
+            />
+          )}
+
+          {route === 'practice' && (
+            <PracticeView logs={practiceLogs} onAddLog={handleAddPracticeLog} />
+          )}
+        </div>
+      </main>
+
+      {toast && (
+        <div className={styles.toast} role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

@@ -1,0 +1,377 @@
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import {
+  STARTER_CHORDPRO_SONGS,
+  extractPlainLyrics,
+  parseChordProToSong,
+} from '../domain/songFormat';
+import type { AnalysisStatus, KordoraSong, SongSourceType } from '../domain/types';
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  storageMode: string;
+  dbPath: string;
+}
+
+export interface SongSummary {
+  id: string;
+  title: string;
+  artist: string;
+  defaultKey: string;
+  defaultBpm: number;
+  defaultTimeSig: string;
+  capo: number;
+  durationMs: number;
+  sourceType: SongSourceType;
+  analysisStatus: AnalysisStatus;
+  updatedAt: string;
+}
+
+export interface SongRecord extends SongSummary {
+  sourceUrl: string;
+  audioPath: string;
+  audioHash: string;
+  stemsDir: string;
+  lastAnalyzedAt: string | null;
+  songJson: string;
+  createdAt: string;
+}
+
+export interface SaveSongInput {
+  id: string;
+  title: string;
+  artist: string;
+  defaultKey: string;
+  defaultBpm: number;
+  defaultTimeSig: string;
+  capo: number;
+  durationMs: number;
+  sourceType: SongSourceType;
+  sourceUrl: string;
+  audioPath: string;
+  audioHash: string;
+  stemsDir: string;
+  analysisStatus: AnalysisStatus;
+  lastAnalyzedAt: string | null;
+  songJson: string;
+  lyricsText: string;
+}
+
+export interface ChordCollectionItem {
+  id: string;
+  name: string;
+  fretsJson: string;
+  tuningJson: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface SaveChordCollectionInput {
+  id: string;
+  name: string;
+  fretsJson: string;
+  tuningJson: string;
+  notes: string;
+}
+
+export interface PracticeLogRecord {
+  id: string;
+  dateStr: string;
+  durationSec: number;
+  songId: string | null;
+  drillName: string;
+  journalNote: string;
+  createdAt: string;
+}
+
+export interface AddPracticeLogInput {
+  id: string;
+  dateStr: string;
+  durationSec: number;
+  songId: string | null;
+  drillName: string;
+  journalNote: string;
+}
+
+export interface AppSettingEntry {
+  key: string;
+  valueJson: string;
+}
+
+export interface MediaToolStatus {
+  ytDlp: boolean;
+  ffmpeg: boolean;
+  ytDlpVersion: string;
+}
+
+export interface YoutubeProgressEvent {
+  stage: string;
+  percent: number;
+  message: string;
+}
+
+export function resolveAudioSrc(audioPath?: string): string | null {
+  if (!audioPath) return null;
+  if (isTauriRuntime()) {
+    return convertFileSrc(audioPath);
+  }
+  return audioPath;
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+// LocalStorage fallback so UI tests and Vite web preview work cleanly alongside Tauri desktop.
+const LS_PREFIX = 'kordora_v0_';
+
+function readLs<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(LS_PREFIX + key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLs<T>(key: string, value: T): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LS_PREFIX + key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors in fallback mode
+  }
+}
+
+export function buildSaveSongInput(
+  id: string,
+  song: KordoraSong,
+  extra?: Partial<Pick<SaveSongInput, 'durationMs' | 'stemsDir' | 'analysisStatus' | 'lastAnalyzedAt'>>,
+): SaveSongInput {
+  return {
+    id,
+    title: song.meta.title,
+    artist: song.meta.artist,
+    defaultKey: song.meta.defaultKey,
+    defaultBpm: song.meta.defaultBpm,
+    defaultTimeSig: song.meta.defaultTimeSig,
+    capo: song.meta.capo,
+    durationMs: extra?.durationMs ?? 0,
+    sourceType: song.meta.source,
+    sourceUrl: song.meta.sourceUrl ?? '',
+    audioPath: song.meta.audioPath ?? '',
+    audioHash: song.meta.audioHash ?? '',
+    stemsDir: extra?.stemsDir ?? '',
+    analysisStatus: extra?.analysisStatus ?? 'none',
+    lastAnalyzedAt: extra?.lastAnalyzedAt ?? null,
+    songJson: JSON.stringify(song),
+    lyricsText: extractPlainLyrics(song),
+  };
+}
+
+export const kordoraApi = {
+  async getAppInfo(): Promise<AppInfo> {
+    if (isTauriRuntime()) {
+      return invoke<AppInfo>('get_app_info');
+    }
+    return {
+      name: 'Kordora',
+      version: '0.0.0',
+      storageMode: 'browser-fallback',
+      dbPath: 'localStorage',
+    };
+  },
+
+  async listSongs(): Promise<SongSummary[]> {
+    if (isTauriRuntime()) {
+      return invoke<SongSummary[]>('list_songs');
+    }
+    return readLs<SongRecord[]>('songs', []);
+  },
+
+  async searchSongs(query: string): Promise<SongSummary[]> {
+    if (isTauriRuntime()) {
+      return invoke<SongSummary[]>('search_songs', { query });
+    }
+    const q = query.trim().toLowerCase();
+    const all = readLs<SongRecord[]>('songs', []);
+    if (!q) return all;
+    return all.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        s.artist.toLowerCase().includes(q) ||
+        s.songJson.toLowerCase().includes(q),
+    );
+  },
+
+  async getSong(id: string): Promise<SongRecord> {
+    if (isTauriRuntime()) {
+      return invoke<SongRecord>('get_song', { id });
+    }
+    const found = readLs<SongRecord[]>('songs', []).find((s) => s.id === id);
+    if (!found) throw new Error(`Song '${id}' not found`);
+    return found;
+  },
+
+  async saveSong(input: SaveSongInput): Promise<SongRecord> {
+    if (isTauriRuntime()) {
+      return invoke<SongRecord>('save_song', { input });
+    }
+    const now = new Date().toISOString();
+    const record: SongRecord = {
+      id: input.id,
+      title: input.title,
+      artist: input.artist,
+      defaultKey: input.defaultKey,
+      defaultBpm: input.defaultBpm,
+      defaultTimeSig: input.defaultTimeSig,
+      capo: input.capo,
+      durationMs: input.durationMs,
+      sourceType: input.sourceType,
+      sourceUrl: input.sourceUrl,
+      audioPath: input.audioPath,
+      audioHash: input.audioHash,
+      stemsDir: input.stemsDir,
+      analysisStatus: input.analysisStatus,
+      lastAnalyzedAt: input.lastAnalyzedAt,
+      songJson: input.songJson,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const songs = readLs<SongRecord[]>('songs', []).filter((s) => s.id !== input.id);
+    songs.unshift(record);
+    writeLs('songs', songs);
+    return record;
+  },
+
+  async deleteSong(id: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>('delete_song', { id });
+    }
+    const songs = readLs<SongRecord[]>('songs', []).filter((s) => s.id !== id);
+    writeLs('songs', songs);
+  },
+
+  async listChordCollections(): Promise<ChordCollectionItem[]> {
+    if (isTauriRuntime()) {
+      return invoke<ChordCollectionItem[]>('list_chord_collections');
+    }
+    return readLs<ChordCollectionItem[]>('chords', []);
+  },
+
+  async saveChordCollection(input: SaveChordCollectionInput): Promise<ChordCollectionItem> {
+    if (isTauriRuntime()) {
+      return invoke<ChordCollectionItem>('save_chord_collection', { input });
+    }
+    const item: ChordCollectionItem = {
+      ...input,
+      createdAt: new Date().toISOString(),
+    };
+    const all = readLs<ChordCollectionItem[]>('chords', []).filter((c) => c.id !== input.id);
+    all.unshift(item);
+    writeLs('chords', all);
+    return item;
+  },
+
+  async deleteChordCollection(id: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke<void>('delete_chord_collection', { id });
+    }
+    writeLs(
+      'chords',
+      readLs<ChordCollectionItem[]>('chords', []).filter((c) => c.id !== id),
+    );
+  },
+
+  async listPracticeLogs(): Promise<PracticeLogRecord[]> {
+    if (isTauriRuntime()) {
+      return invoke<PracticeLogRecord[]>('list_practice_logs');
+    }
+    return readLs<PracticeLogRecord[]>('practice', []);
+  },
+
+  async addPracticeLog(input: AddPracticeLogInput): Promise<PracticeLogRecord> {
+    if (isTauriRuntime()) {
+      return invoke<PracticeLogRecord>('add_practice_log', { input });
+    }
+    const rec: PracticeLogRecord = {
+      ...input,
+      createdAt: new Date().toISOString(),
+    };
+    const logs = readLs<PracticeLogRecord[]>('practice', []);
+    logs.unshift(rec);
+    writeLs('practice', logs);
+    return rec;
+  },
+
+  async getSettings(): Promise<AppSettingEntry[]> {
+    if (isTauriRuntime()) {
+      return invoke<AppSettingEntry[]>('get_settings');
+    }
+    return readLs<AppSettingEntry[]>('settings', []);
+  },
+
+  async saveSetting(key: string, value: unknown): Promise<void> {
+    const valueJson = JSON.stringify(value);
+    if (isTauriRuntime()) {
+      return invoke<void>('save_setting', { key, valueJson });
+    }
+    const all = readLs<AppSettingEntry[]>('settings', []).filter((s) => s.key !== key);
+    all.push({ key, valueJson });
+    writeLs('settings', all);
+  },
+
+  async ensureStarterData(): Promise<SongSummary[]> {
+    const existing = await this.listSongs();
+    if (existing.length > 0) return existing;
+
+    for (const starter of STARTER_CHORDPRO_SONGS) {
+      const parsed = parseChordProToSong(starter.raw);
+      await this.saveSong(buildSaveSongInput(starter.id, parsed));
+    }
+    return this.listSongs();
+  },
+
+  async checkMediaTools(): Promise<MediaToolStatus> {
+    if (isTauriRuntime()) {
+      return invoke<MediaToolStatus>('check_media_tools');
+    }
+    return { ytDlp: false, ffmpeg: false, ytDlpVersion: '' };
+  },
+
+  async importYoutubeSong(url: string): Promise<SongRecord> {
+    if (!isTauriRuntime()) {
+      throw new Error(
+        'Ekstraksi audio YouTube lokal hanya tersedia saat dijalankan melalui aplikasi desktop Tauri (npm run tauri dev).',
+      );
+    }
+    return invoke<SongRecord>('import_youtube_song', { url });
+  },
+
+  async cancelYoutubeImport(): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke<boolean>('cancel_youtube_import');
+    }
+    return false;
+  },
+
+  async analyzeSongAudio(songId: string): Promise<SongRecord> {
+    if (!isTauriRuntime()) {
+      throw new Error('Analisis audio hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<SongRecord>('analyze_song_audio', { songId });
+  },
+
+  async listenYoutubeProgress(
+    handler: (evt: YoutubeProgressEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<YoutubeProgressEvent>('youtube-progress', (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+};

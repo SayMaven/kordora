@@ -1,0 +1,47 @@
+mod analyzer;
+mod commands;
+mod db;
+mod error;
+mod models;
+mod youtube;
+
+use tauri::Manager;
+
+use crate::db::Database;
+use crate::youtube::YoutubeImportState;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let app_data_dir = app.path().app_data_dir()?;
+            let db_path = app_data_dir.join("kordora.db");
+            let database = Database::open(&db_path)?;
+            app.manage(database);
+            app.manage(YoutubeImportState::default());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_app_info,
+            commands::list_songs,
+            commands::search_songs,
+            commands::get_song,
+            commands::save_song,
+            commands::delete_song,
+            commands::list_chord_collections,
+            commands::save_chord_collection,
+            commands::delete_chord_collection,
+            commands::list_setlists,
+            commands::list_practice_logs,
+            commands::add_practice_log,
+            commands::get_settings,
+            commands::save_setting,
+            commands::check_media_tools,
+            commands::import_youtube_song,
+            commands::cancel_youtube_import,
+            commands::analyze_song_audio,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Kordora application");
+}
