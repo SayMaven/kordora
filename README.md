@@ -34,5 +34,5 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 ## Dokumen Referensi Proyek
-- [INITIAL_NOTES.md](INITIAL_NOTES.md) — Cetak biru arsitektur, pipeline AI, & roadmap.
+- [docs/INITIAL_NOTES.md](docs/INITIAL_NOTES.md) — Cetak biru arsitektur, pipeline AI, & roadmap (lokal).
 - [DESIGN.md](DESIGN.md) — Panduan desain sistem warna OKLCH & komponen.

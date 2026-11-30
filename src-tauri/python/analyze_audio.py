@@ -198,6 +198,109 @@ def detect_key(global_chroma: np.ndarray) -> tuple[int, str, str]:
     return best_root, best_mode, key_label
 
 
+def _base_triad(chord: str) -> str:
+    if chord == "N.C.":
+        return "N.C."
+    for suf in ("m7b5", "dim7", "dim", "aug", "mMaj7", "maj9", "maj7", "m9", "m7", "m6", "m"):
+        # Check root + minor/dim/aug prefix
+        for root_len in (2, 1):
+            if len(chord) >= root_len and chord[root_len:] == suf:
+                root = chord[:root_len]
+                if suf in ("m9", "m7", "m6", "m"):
+                    return f"{root}m"
+                if suf in ("dim7", "dim", "m7b5"):
+                    return f"{root}dim"
+                if suf == "aug":
+                    return f"{root}aug"
+                return root
+    # Strip dominant/major extensions (7, 9, sus4, sus2, 6)
+    for root_len in (2, 1):
+        if len(chord) > root_len and chord[1] == "#" if root_len == 2 else True:
+            root = chord[:root_len]
+            if root in NOTE_NAMES:
+                return root
+    return chord
+
+
+def _merge_consecutive_same(timeline: list[dict]) -> list[dict]:
+    merged: list[dict] = []
+    for seg in timeline:
+        if merged and merged[-1]["chord"] == seg["chord"]:
+            merged[-1]["end"] = seg["end"]
+        else:
+            merged.append(dict(seg))
+    return merged
+
+
+def postprocess_btc_timeline(timeline: list[dict], bpm: float) -> list[dict]:
+    if not timeline:
+        return timeline
+
+    beat_dur = 60.0 / max(40.0, bpm)
+    min_dur = min(0.62, 0.88 * beat_dur)
+
+    # 1. Drop leading N.C. silence if followed by real chords
+    items = [dict(s) for s in timeline]
+    if len(items) > 1 and items[0]["chord"] == "N.C.":
+        items = items[1:]
+
+    # 2. Absorb micro-glitches (< min_dur) into dominant neighbor
+    changed = True
+    while changed and len(items) > 1:
+        changed = False
+        shortest_idx = min(
+            range(len(items)),
+            key=lambda i: items[i]["end"] - items[i]["start"],
+        )
+        dur = items[shortest_idx]["end"] - items[shortest_idx]["start"]
+        if dur >= min_dur:
+            break
+
+        changed = True
+        if shortest_idx == 0:
+            items[1]["start"] = items[0]["start"]
+            items.pop(0)
+        elif shortest_idx == len(items) - 1:
+            items[-2]["end"] = items[-1]["end"]
+            items.pop()
+        else:
+            prev_seg = items[shortest_idx - 1]
+            next_seg = items[shortest_idx + 1]
+            if prev_seg["chord"] == next_seg["chord"]:
+                prev_seg["end"] = next_seg["end"]
+                items.pop(shortest_idx + 1)
+                items.pop(shortest_idx)
+            elif (prev_seg["end"] - prev_seg["start"]) >= (next_seg["end"] - next_seg["start"]):
+                prev_seg["end"] = items[shortest_idx]["end"]
+                items.pop(shortest_idx)
+            else:
+                next_seg["start"] = items[shortest_idx]["start"]
+                items.pop(shortest_idx)
+
+        items = _merge_consecutive_same(items)
+
+    # 3. Collapse consecutive quality splits (e.g. Em + Em7, Bm7 + Bm, C + C7)
+    split_thresh = 1.35 * beat_dur
+    collapsed: list[dict] = []
+    for seg in items:
+        if collapsed and _base_triad(collapsed[-1]["chord"]) == _base_triad(seg["chord"]):
+            prev_dur = collapsed[-1]["end"] - collapsed[-1]["start"]
+            cur_dur = seg["end"] - seg["start"]
+            if min(prev_dur, cur_dur) < split_thresh or prev_dur + cur_dur < 4.5 * beat_dur:
+                # Keep the label of the longer segment
+                if cur_dur > prev_dur:
+                    collapsed[-1]["chord"] = seg["chord"]
+                collapsed[-1]["end"] = seg["end"]
+                continue
+        collapsed.append(seg)
+
+    # Recompute beat numbers cleanly
+    for seg in collapsed:
+        seg["beat"] = max(1, int(round(seg["start"] / beat_dur)) + 1)
+
+    return collapsed
+
+
 def run_btc_transformer(samples: np.ndarray, bpm: float) -> list[dict] | None:
     try:
         from transformers import AutoModel
@@ -216,7 +319,7 @@ def run_btc_transformer(samples: np.ndarray, bpm: float) -> list[dict] | None:
     for seg in raw_preds:
         start = round(float(seg["start"]), 2)
         end = round(float(seg["end"]), 2)
-        if end - start < 0.25:
+        if end - start < 0.15:
             continue
         chord = harte_to_guitar_chord(seg["chord"])
         if chord == "N.C." and timeline:
@@ -235,7 +338,7 @@ def run_btc_transformer(samples: np.ndarray, bpm: float) -> list[dict] | None:
                     "confidence": 0.88,
                 }
             )
-    return timeline
+    return postprocess_btc_timeline(timeline, bpm)
 
 
 def diatonic_chord_set(key_root: int, mode: str) -> set[str]:
