@@ -111,6 +111,14 @@ export interface YoutubeProgressEvent {
   message: string;
 }
 
+export interface LyricsFetchResult {
+  source: string;
+  syncedLrc: string | null;
+  plainLyrics: string | null;
+  matchedTitle: string | null;
+  matchedArtist: string | null;
+}
+
 export function resolveAudioSrc(audioPath?: string): string | null {
   if (!audioPath) return null;
   if (isTauriRuntime()) {
@@ -362,6 +370,13 @@ export const kordoraApi = {
       throw new Error('Analisis audio hanya tersedia di aplikasi desktop Tauri.');
     }
     return invoke<SongRecord>('analyze_song_audio', { songId });
+  },
+
+  async fetchSongLyrics(songId: string): Promise<LyricsFetchResult> {
+    if (!isTauriRuntime()) {
+      throw new Error('Pencarian lirik LRCLIB hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<LyricsFetchResult>('fetch_song_lyrics', { songId });
   },
 
   async listenYoutubeProgress(

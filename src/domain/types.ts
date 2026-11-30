@@ -127,6 +127,7 @@ export interface TimelineChordEvent {
 export interface SongLineToken {
   chord?: string;
   lyric: string;
+  start?: number;
 }
 
 export interface SongSectionLine {
@@ -152,6 +153,8 @@ export interface KordoraSongMeta {
   sourceUrl?: string;
   audioPath?: string;
   audioHash?: string;
+  syncedLrc?: string;
+  lyricOffsetMs?: number;
 }
 
 export interface KordoraSong {

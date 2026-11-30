@@ -8,6 +8,7 @@ import {
   Edit3,
   Eye,
   Grid,
+  Languages,
   Maximize2,
   Minimize2,
   Pause,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { playMetronomeClick, strumMidiNotes } from '../audio/webAudioEngine';
 import { ChordDiagramSvg } from '../components/ChordDiagramSvg';
+import { pairLyricsWithTimeline, parseLrc } from '../domain/lrcSync';
 import {
   buildChord,
   findVoicings,
@@ -35,7 +37,7 @@ import {
   transposeSong,
 } from '../domain/songFormat';
 import type { ChordVoicing, KordoraSong, TuningPreset } from '../domain/types';
-import { resolveAudioSrc } from '../lib/kordoraApi';
+import { resolveAudioSrc, type LyricsFetchResult } from '../lib/kordoraApi';
 import styles from './SongStudioView.module.css';
 
 function formatTimeSec(sec: number): string {
@@ -72,6 +74,7 @@ interface SongStudioViewProps {
   onToggleFocusMode: () => void;
   onSaveSongEdit: (songId: string, updated: KordoraSong) => Promise<void>;
   onAnalyzeAudio?: (songId: string) => Promise<void>;
+  onFetchLyrics?: (songId: string) => Promise<LyricsFetchResult>;
   onSaveChordToCollection: (voicing: ChordVoicing) => Promise<void>;
   onGoToLibrary: () => void;
 }
@@ -85,6 +88,7 @@ export function SongStudioView({
   onToggleFocusMode,
   onSaveSongEdit,
   onAnalyzeAudio,
+  onFetchLyrics,
   onSaveChordToCollection,
   onGoToLibrary,
 }: SongStudioViewProps) {
@@ -99,7 +103,12 @@ export function SongStudioView({
   const [editMode, setEditMode] = useState(false);
   const [draftChordPro, setDraftChordPro] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
+  const [fetchingLyrics, setFetchingLyrics] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [lyricOffsetMs, setLyricOffsetMs] = useState(song?.meta.lyricOffsetMs ?? 0);
+  const [viewLayout, setViewLayout] = useState<'sheet' | 'timeline'>(
+    song?.meta.syncedLrc || (song?.timeline.length ?? 0) === 0 ? 'sheet' : 'timeline',
+  );
 
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [activeBeat, setActiveBeat] = useState<number>(-1);
@@ -131,6 +140,10 @@ export function SongStudioView({
     setEditMode(false);
     setSelectedChord(null);
     setSelectedTimelineIdx(null);
+    setLyricOffsetMs(song.meta.lyricOffsetMs ?? 0);
+    setViewLayout(
+      song.meta.syncedLrc || song.timeline.length === 0 ? 'sheet' : 'timeline',
+    );
     setMetronomeOn(false);
     setAutoScrollOn(false);
     setAudioPlaying(false);
@@ -184,8 +197,18 @@ export function SongStudioView({
   const netShift = transpose - capo;
   const displayedSong = useMemo(() => {
     if (!song) return null;
-    return transposeSong(song, netShift);
-  }, [song, netShift]);
+    const transposed = transposeSong(song, netShift);
+    if (transposed.meta.syncedLrc && transposed.timeline.length > 0) {
+      const parsedLrc = parseLrc(transposed.meta.syncedLrc);
+      if (parsedLrc.length > 0) {
+        return {
+          ...transposed,
+          sections: pairLyricsWithTimeline(parsedLrc, transposed.timeline, lyricOffsetMs),
+        };
+      }
+    }
+    return transposed;
+  }, [song, netShift, lyricOffsetMs]);
 
   const formatShownChord = (symbol: string) =>
     easyMode ? simplifyChordSymbol(symbol) : symbol;
@@ -446,6 +469,68 @@ export function SongStudioView({
             </button>
           )}
 
+          {onFetchLyrics && (
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${fetchingLyrics ? styles.toggleBtnActive : ''}`}
+              disabled={fetchingLyrics}
+              onClick={async () => {
+                setAnalyzeError(null);
+                setFetchingLyrics(true);
+                try {
+                  const res = await onFetchLyrics(songId);
+                  if (res.syncedLrc) {
+                    const parsedLrc = parseLrc(res.syncedLrc);
+                    const pairedSections =
+                      song.timeline.length > 0
+                        ? pairLyricsWithTimeline(parsedLrc, song.timeline, lyricOffsetMs)
+                        : parsedLrc.map((l) => ({
+                            name: 'Lyrics',
+                            instrumental: false,
+                            lines: [{ start: l.time, tokens: [{ lyric: l.text }] }],
+                          }));
+                    await onSaveSongEdit(songId, {
+                      ...song,
+                      meta: {
+                        ...song.meta,
+                        syncedLrc: res.syncedLrc,
+                        lyricOffsetMs,
+                      },
+                      sections: pairedSections,
+                    });
+                    setViewLayout('sheet');
+                  } else if (res.plainLyrics) {
+                    const plainSections = [
+                      {
+                        name: 'Lyrics',
+                        instrumental: false,
+                        lines: res.plainLyrics
+                          .split('\n')
+                          .filter((l) => l.trim().length > 0)
+                          .map((l) => ({ tokens: [{ lyric: l }] })),
+                      },
+                    ];
+                    await onSaveSongEdit(songId, { ...song, sections: plainSections });
+                    setViewLayout('sheet');
+                  }
+                } catch (err) {
+                  setAnalyzeError(
+                    err instanceof Error
+                      ? err.message
+                      : typeof err === 'object' && err !== null && 'message' in err
+                        ? String((err as { message: unknown }).message)
+                        : String(err),
+                  );
+                } finally {
+                  setFetchingLyrics(false);
+                }
+              }}
+            >
+              <Languages size={14} />
+              {fetchingLyrics ? 'Mencari Lirik...' : 'Cari Lirik'}
+            </button>
+          )}
+
           <button
             type="button"
             className={`${styles.toggleBtn} ${editMode ? styles.toggleBtnActive : ''}`}
@@ -547,6 +632,70 @@ export function SongStudioView({
           )}
 
           {displayedSong.timeline.length > 0 && !editMode && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div className={styles.controlGroup}>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${viewLayout === 'sheet' ? styles.toggleBtnActive : ''}`}
+                  style={{ height: 28, fontSize: 12 }}
+                  onClick={() => setViewLayout('sheet')}
+                >
+                  Sheet Lirik + Chord
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${viewLayout === 'timeline' ? styles.toggleBtnActive : ''}`}
+                  style={{ height: 28, fontSize: 12 }}
+                  onClick={() => setViewLayout('timeline')}
+                >
+                  Timeline Grid ({displayedSong.timeline.length})
+                </button>
+              </div>
+
+              {song.meta.syncedLrc && viewLayout === 'sheet' && (
+                <div className={styles.pillControl}>
+                  <span>Offset Lirik</span>
+                  <button
+                    type="button"
+                    className={styles.stepBtn}
+                    onClick={() => setLyricOffsetMs((ms) => ms - 200)}
+                    aria-label="Majukan lirik 200ms"
+                  >
+                    -
+                  </button>
+                  <span className="mono" style={{ minWidth: 52, textAlign: 'center' }}>
+                    {lyricOffsetMs >= 0 ? `+${lyricOffsetMs}` : lyricOffsetMs}ms
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.stepBtn}
+                    onClick={() => setLyricOffsetMs((ms) => ms + 200)}
+                    aria-label="Mundurkan lirik 200ms"
+                  >
+                    +
+                  </button>
+                  {lyricOffsetMs !== (song.meta.lyricOffsetMs ?? 0) && (
+                    <button
+                      type="button"
+                      className={styles.toggleBtn}
+                      style={{ height: 24, fontSize: 11, padding: '0 8px' }}
+                      onClick={() =>
+                        onSaveSongEdit(songId, {
+                          ...song,
+                          meta: { ...song.meta, lyricOffsetMs },
+                          sections: displayedSong.sections,
+                        })
+                      }
+                    >
+                      Simpan
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {displayedSong.timeline.length > 0 && viewLayout === 'timeline' && !editMode && (
             <section className={styles.sectionBlock}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <span className={styles.sectionTitle}>
@@ -629,7 +778,7 @@ export function SongStudioView({
               </div>
             </div>
           ) : (
-            displayedSong.timeline.length === 0 &&
+            (displayedSong.timeline.length === 0 || viewLayout === 'sheet') &&
             displayedSong.sections.map((section, secIdx) => (
               <section key={`${section.name}-${secIdx}`} className={styles.sectionBlock}>
                 <div className={styles.sectionTitle}>{section.name}</div>
@@ -666,7 +815,13 @@ export function SongStudioView({
                               <button
                                 type="button"
                                 className={styles.chordBtn}
-                                onClick={() => handleSelectChord(shown)}
+                                onClick={() => {
+                                  if (tok.start !== undefined && audioRef.current) {
+                                    audioRef.current.currentTime = tok.start;
+                                    setAudioTime(tok.start);
+                                  }
+                                  handleSelectChord(shown);
+                                }}
                               >
                                 <span>{shown}</span>
                                 {showDiagrams && renderInlineDiagram(shown)}

@@ -7,6 +7,7 @@ use crate::models::{
     AddPracticeLogInput, AppInfo, AppSettingEntry, ChordCollectionItem, PracticeLogRecord,
     SaveChordCollectionInput, SaveSongInput, SetlistRecord, SongRecord, SongSummary,
 };
+use crate::lyrics::{self, LyricsFetchResult};
 use crate::youtube::{self, MediaToolStatus, YoutubeImportState};
 
 #[tauri::command]
@@ -139,4 +140,14 @@ pub async fn analyze_song_audio(app: AppHandle, song_id: String) -> KordoraResul
     })
     .await
     .map_err(|e| KordoraError::InvalidInput(format!("Analysis task error: {e}")))?
+}
+
+#[tauri::command]
+pub async fn fetch_song_lyrics(
+    db: State<'_, Database>,
+    song_id: String,
+) -> KordoraResult<LyricsFetchResult> {
+    let song = db.get_song(&song_id)?;
+    lyrics::fetch_lyrics_waterfall(&song.title, &song.artist, &song.audio_path, song.duration_ms)
+        .await
 }

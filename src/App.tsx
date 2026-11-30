@@ -190,6 +190,10 @@ export function App() {
     showToast(`Analisis selesai: Key ${updated.defaultKey}, ${Math.round(updated.defaultBpm)} BPM`);
   };
 
+  const handleFetchLyrics = async (songId: string) => {
+    return kordoraApi.fetchSongLyrics(songId);
+  };
+
   const handleSaveSongEdit = async (songId: string, updated: KordoraSong) => {
     await kordoraApi.saveSong(buildSaveSongInput(songId, updated));
     setActiveSong(updated);
@@ -306,6 +310,7 @@ export function App() {
               onToggleFocusMode={() => setFocusMode((f) => !f)}
               onSaveSongEdit={handleSaveSongEdit}
               onAnalyzeAudio={handleAnalyzeSong}
+              onFetchLyrics={handleFetchLyrics}
               onSaveChordToCollection={handleSaveChord}
               onGoToLibrary={() => setRoute('library')}
             />

@@ -2,6 +2,7 @@ mod analyzer;
 mod commands;
 mod db;
 mod error;
+mod lyrics;
 mod models;
 mod youtube;
 
@@ -41,6 +42,7 @@ pub fn run() {
             commands::import_youtube_song,
             commands::cancel_youtube_import,
             commands::analyze_song_audio,
+            commands::fetch_song_lyrics,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kordora application");
