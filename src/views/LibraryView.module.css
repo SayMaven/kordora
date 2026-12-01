@@ -1,22 +1,98 @@
 .page {
   padding: var(--s-lg) var(--s-xl) var(--s-xxl);
-  max-width: 1120px;
+  max-width: 1280px;
+  width: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--s-lg);
-}
-
-.topGrid {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr;
   gap: var(--s-md);
 }
 
-@media (max-width: 900px) {
-  .topGrid {
+.workspaceGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 390px;
+  gap: var(--s-lg);
+  align-items: start;
+}
+
+.libraryCol {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-md);
+  min-width: 0;
+}
+
+.importCol {
+  position: sticky;
+  top: var(--s-lg);
+}
+
+@media (max-width: 960px) {
+  .page {
+    padding: var(--s-md);
+  }
+  .workspaceGrid {
     grid-template-columns: 1fr;
   }
+  .importCol {
+    position: static;
+    order: -1;
+  }
+}
+
+.tabBar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+}
+
+.tabBtn {
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tabBtn:hover {
+  color: var(--c-ink);
+}
+
+.tabBtnActive {
+  background: var(--c-surface);
+  color: var(--c-ink);
+  font-weight: 600;
+  border: 1px solid var(--c-border);
+}
+
+.dropZone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 14px;
+  border-radius: var(--r-md);
+  border: 1px dashed var(--c-border);
+  background: var(--c-canvas);
+  text-align: center;
+  cursor: pointer;
+}
+
+.dropZone:hover {
+  border-color: var(--c-accent);
+  background: var(--c-panel);
 }
 
 .card {

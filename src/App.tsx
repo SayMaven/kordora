@@ -94,6 +94,7 @@ export function App() {
         setCollections(savedChords);
         setPracticeLogs(logs);
 
+        let savedLastSongId: string | null = null;
         for (const entry of settings) {
           try {
             const val = JSON.parse(entry.valueJson);
@@ -102,13 +103,20 @@ export function App() {
             if (entry.key === 'tuningId' && typeof val === 'string' && TUNING_PRESETS[val]) {
               setTuningId(val);
             }
+            if (entry.key === 'lastSongId' && typeof val === 'string') {
+              savedLastSongId = val;
+            }
           } catch {
             // Ignore malformed individual setting
           }
         }
 
         if (initialSongs.length > 0) {
-          const first = await kordoraApi.getSong(initialSongs[0].id);
+          const targetId =
+            savedLastSongId && initialSongs.some((s) => s.id === savedLastSongId)
+              ? savedLastSongId
+              : initialSongs[0].id;
+          const first = await kordoraApi.getSong(targetId);
           if (!active) return;
           setActiveSongId(first.id);
           setActiveSong(JSON.parse(first.songJson) as KordoraSong);
@@ -161,6 +169,7 @@ export function App() {
     setActiveSongId(rec.id);
     setActiveSong(JSON.parse(rec.songJson) as KordoraSong);
     setRoute('studio');
+    void kordoraApi.saveSetting('lastSongId', rec.id);
   };
 
   const handleCreateSong = async (songId: string, rawChordPro: string) => {
@@ -171,7 +180,32 @@ export function App() {
     setActiveSongId(songId);
     setActiveSong(parsed);
     setRoute('studio');
+    void kordoraApi.saveSetting('lastSongId', songId);
     showToast(`"${parsed.meta.title}" tersimpan`);
+  };
+
+  const handleImportProjectJson = async (rawJson: string) => {
+    const parsed = JSON.parse(rawJson) as {
+      songId?: string;
+      song?: KordoraSong;
+      formatVersion?: string;
+      meta?: KordoraSong['meta'];
+      sections?: KordoraSong['sections'];
+      timeline?: KordoraSong['timeline'];
+    };
+    const songObj: KordoraSong = parsed.song ?? (parsed as unknown as KordoraSong);
+    if (!songObj?.meta?.title || !Array.isArray(songObj.sections)) {
+      throw new Error('Format file .kordora.json tidak valid.');
+    }
+    const targetId = parsed.songId || `proj-${Date.now()}`;
+    await kordoraApi.saveSong(buildSaveSongInput(targetId, songObj));
+    const updatedList = await kordoraApi.searchSongs(searchQuery);
+    setSongs(updatedList);
+    setActiveSongId(targetId);
+    setActiveSong(songObj);
+    setRoute('studio');
+    void kordoraApi.saveSetting('lastSongId', targetId);
+    showToast(`Proyek "${songObj.meta.title}" dipulihkan`);
   };
 
   const handleYoutubeImported = async (record: SongRecord) => {
@@ -180,6 +214,7 @@ export function App() {
     setActiveSongId(record.id);
     setActiveSong(JSON.parse(record.songJson) as KordoraSong);
     setRoute('studio');
+    void kordoraApi.saveSetting('lastSongId', record.id);
     showToast(`Audio "${record.title}" siap (${record.defaultKey}, ${Math.round(record.defaultBpm)} BPM)`);
   };
 
@@ -296,6 +331,7 @@ export function App() {
               onSearchChange={setSearchQuery}
               onOpenSong={handleOpenSong}
               onCreateSong={handleCreateSong}
+              onImportProjectJson={handleImportProjectJson}
               onYoutubeImported={handleYoutubeImported}
               onDeleteSong={handleDeleteSong}
               storageMode={appInfo?.storageMode ?? 'local-only'}

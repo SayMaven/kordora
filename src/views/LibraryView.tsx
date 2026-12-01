@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import {
+  Download,
+  FileAudio,
   FileMusic,
   FileText,
   FolderOpen,
   Plus,
   Search,
-  Sparkles,
   Trash2,
+  Upload,
   Video,
-  X,
 } from 'lucide-react';
 import {
   kordoraApi,
@@ -26,23 +27,20 @@ interface LibraryViewProps {
   onSearchChange: (q: string) => void;
   onOpenSong: (songId: string) => void;
   onCreateSong: (songId: string, rawChordPro: string) => Promise<void>;
+  onImportProjectJson?: (rawJson: string) => Promise<void>;
   onYoutubeImported: (record: SongRecord) => Promise<void>;
   onDeleteSong: (songId: string) => Promise<void>;
   storageMode: string;
 }
 
 const DEFAULT_NEW_CHORDPRO = `{title: Lagu Baru}
-{artist: Catatan Pribadi}
-{key: C}
-{bpm: 100}
-{capo: 0}
-
-{comment: Intro}
-[C] [G/B] [Am7] [Fmaj7]
+{artist: Gitaris}
+{key: G}
+{bpm: 96}
 
 {comment: Verse 1}
-[C]Tulis lirik dan [G/B]letakkan chord
-[Am7]Di dalam kurung [Fmaj7]siku seperti ini`;
+[G]Tuliskan chord dan [D/F#]lirik di sini
+[Em7]Lalu buka di [Cadd9]Song Studio`;
 
 export function LibraryView({
   songs,
@@ -51,12 +49,20 @@ export function LibraryView({
   onSearchChange,
   onOpenSong,
   onCreateSong,
+  onImportProjectJson,
   onYoutubeImported,
   onDeleteSong,
   storageMode,
 }: LibraryViewProps) {
+  const [importTab, setImportTab] = useState<'local' | 'youtube' | 'chordpro'>('local');
   const [rawImport, setRawImport] = useState(DEFAULT_NEW_CHORDPRO);
-  const [showImport, setShowImport] = useState(false);
+  const [showChordProBox, setShowChordProBox] = useState(false);
+
+  const [localTitle, setLocalTitle] = useState('');
+  const [localArtist, setLocalArtist] = useState('');
+  const [importingLocal, setImportingLocal] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
   const [ytUrl, setYtUrl] = useState('');
   const [ytError, setYtError] = useState<string | null>(null);
   const [ytProgress, setYtProgress] = useState<YoutubeProgressEvent | null>(null);
@@ -80,9 +86,37 @@ export function LibraryView({
     try {
       const id = `song-${Date.now()}`;
       await onCreateSong(id, rawImport);
-      setShowImport(false);
+      setShowChordProBox(false);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleLocalAudioFile = async (file: File) => {
+    setLocalError(null);
+    setImportingLocal(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const record = await kordoraApi.importLocalAudio(
+        file.name,
+        bytes,
+        localTitle.trim() || undefined,
+        localArtist.trim() || undefined,
+      );
+      setLocalTitle('');
+      setLocalArtist('');
+      await onYoutubeImported(record);
+    } catch (err) {
+      setLocalError(
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : String(err),
+      );
+    } finally {
+      setImportingLocal(false);
     }
   };
 
@@ -118,7 +152,6 @@ export function LibraryView({
             ? String((err as { message: unknown }).message)
             : String(err);
       setYtError(msg);
-      setYtProgress(null);
     } finally {
       unlisten();
       setImportingYt(false);
@@ -131,218 +164,327 @@ export function LibraryView({
 
   return (
     <div className={styles.page}>
-      <div className={styles.topGrid}>
-        <section className={styles.card}>
-          <div className={styles.cardHeader}>
-            <h2 className={styles.cardTitle}>
-              <Video size={16} />
-              YouTube Audio Import (Local-Only)
-            </h2>
-            <span className={styles.badge}>
-              {toolStatus?.ytDlp && toolStatus?.ffmpeg
-                ? `yt-dlp ${toolStatus.ytDlpVersion} + ffmpeg`
-                : 'Desktop Tauri'}
-            </span>
+      <div className={styles.workspaceGrid}>
+        <section className={styles.libraryCol} aria-label="Daftar lagu di library">
+          <div className={styles.searchBar}>
+            <div className={styles.searchInputWrap}>
+              <Search size={15} className={styles.searchIcon} />
+              <input
+                type="search"
+                className={styles.searchInput}
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Cari judul lagu, artis, atau potongan lirik (SQLite FTS5)..."
+                aria-label="Cari lagu di library"
+              />
+            </div>
+            <span className={styles.badge}>{songs.length} Lagu</span>
           </div>
-          <p className={styles.muted}>
-            Unduh sumber audio YouTube secara lokal ke perangkat Anda lalu putar langsung
-            di Song Studio.
-          </p>
-          <div className={styles.row}>
-            <input
-              type="url"
-              className={styles.input}
-              value={ytUrl}
-              onChange={(e) => setYtUrl(e.target.value)}
-              placeholder="https://www.youtube.com/watch?v=..."
-              aria-label="URL YouTube"
-              disabled={importingYt}
-            />
-            {importingYt ? (
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={handleCancelYoutube}
-              >
-                <X size={14} /> Batal
-              </button>
+
+          <div className={styles.songList}>
+            {loading ? (
+              <div className={styles.empty}>Memuat library lokal...</div>
+            ) : songs.length === 0 ? (
+              <div className={styles.empty}>
+                <FileMusic size={24} />
+                <span>Belum ada lagu yang cocok dengan pencarianmu.</span>
+              </div>
             ) : (
-              <button
-                type="button"
-                className={styles.btnPrimary}
-                onClick={handleYoutubeImport}
-                disabled={!ytUrl.trim()}
-              >
-                <Sparkles size={15} />
-                Unduh Audio
-              </button>
+              songs.map((song) => (
+                <div key={song.id} className={styles.songRow}>
+                  <button
+                    type="button"
+                    className={styles.songMetaBtn}
+                    onClick={() => onOpenSong(song.id)}
+                  >
+                    <span className={styles.songTitle}>{song.title}</span>
+                    <span className={styles.songSub}>
+                      <span>{song.artist || 'Tanpa Artis'}</span>
+                      <span>·</span>
+                      <span className="mono">Key {song.defaultKey}</span>
+                      <span>·</span>
+                      <span className="mono">{Math.round(song.defaultBpm)} BPM</span>
+                      {song.capo > 0 && (
+                        <>
+                          <span>·</span>
+                          <span className="mono">Capo {song.capo}</span>
+                        </>
+                      )}
+                      <span className={styles.badge}>{song.sourceType}</span>
+                    </span>
+                  </button>
+
+                  <div className={styles.row}>
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => onOpenSong(song.id)}
+                    >
+                      <FolderOpen size={14} />
+                      Buka
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => onDeleteSong(song.id)}
+                      aria-label={`Hapus ${song.title}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              ))
             )}
           </div>
+        </section>
 
-          {ytProgress && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                <span>{ytProgress.message}</span>
-                <span className="mono">{ytProgress.percent}%</span>
-              </div>
-              <div
-                style={{
-                  height: 6,
-                  borderRadius: 999,
-                  background: 'var(--c-panel)',
-                  border: '1px solid var(--c-border)',
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  style={{
-                    width: `${ytProgress.percent}%`,
-                    height: '100%',
-                    background: 'var(--c-accent)',
-                    transition: 'width 200ms ease',
-                  }}
-                />
-              </div>
+        <aside className={styles.importCol} aria-label="Tambah atau impor lagu">
+          <section className={styles.card}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <Plus size={16} />
+                Tambah Lagu
+              </h2>
+              <span className={styles.badge}>{storageMode}</span>
             </div>
-          )}
 
-          {ytError && (
-            <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
-              {ytError}
-            </p>
-          )}
-
-          <div className={styles.disclaimer}>
-            <strong>Mode Local-Only:</strong> Kordora tidak menyimpan atau mendistribusikan
-            audio berhak cipta ke server mana pun. Anda bertanggung jawab penuh atas
-            kepatuhan hak cipta &amp; ToS dari konten yang Anda unduh atau impor secara lokal.
-          </div>
-        </section>
-
-        <section className={styles.card}>
-          <div className={styles.cardHeader}>
-            <h2 className={styles.cardTitle}>
-              <FileText size={16} />
-              Impor ChordPro / Teks Tab
-            </h2>
-            <span className={styles.badge}>{storageMode}</span>
-          </div>
-          <p className={styles.muted}>
-            Buat lagu baru atau tempel format ChordPro (`.cho`) untuk langsung dilatih di
-            Song Studio dengan Capo, Transpose, Auto-Scroll, dan Metronome.
-          </p>
-          <div className={styles.row}>
-            <button
-              type="button"
-              className={styles.btnPrimary}
-              onClick={() => setShowImport((v) => !v)}
-            >
-              <Plus size={15} />
-              {showImport ? 'Tutup Editor Impor' : 'Buat / Impor ChordPro'}
-            </button>
-          </div>
-        </section>
-      </div>
-
-      {showImport && (
-        <section className={styles.card}>
-          <div className={styles.cardHeader}>
-            <h3 className={styles.cardTitle}>Editor Impor ChordPro (Format .kordora.json v1.0)</h3>
-            <button
-              type="button"
-              className={styles.btnPrimary}
-              onClick={handleImportSubmit}
-              disabled={saving}
-            >
-              Simpan &amp; Buka
-            </button>
-          </div>
-          <textarea
-            className={styles.textarea}
-            value={rawImport}
-            onChange={(e) => setRawImport(e.target.value)}
-            aria-label="Teks ChordPro"
-          />
-        </section>
-      )}
-
-      <div className={styles.searchBar}>
-        <div className={styles.searchInputWrap}>
-          <Search size={15} className={styles.searchIcon} />
-          <input
-            type="search"
-            className={styles.searchInput}
-            placeholder="Cari judul lagu, artis, atau potongan lirik (SQLite FTS5)..."
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            aria-label="Cari lagu di library"
-          />
-        </div>
-        <span className={styles.badge}>{songs.length} lagu</span>
-      </div>
-
-      <div className={styles.songList}>
-        {loading ? (
-          <div className={styles.empty}>Memuat library lokal...</div>
-        ) : songs.length === 0 ? (
-          <div className={styles.empty}>
-            <FileMusic size={24} />
-            <div>Belum ada lagu yang cocok dengan pencarian Anda.</div>
-            <button
-              type="button"
-              className={styles.btnSecondary}
-              onClick={() => setShowImport(true)}
-            >
-              <Plus size={14} /> Tambah Lagu Pertama
-            </button>
-          </div>
-        ) : (
-          songs.map((song) => (
-            <div key={song.id} className={styles.songRow}>
+            <div className={styles.tabBar} role="tablist" aria-label="Sumber impor lagu">
               <button
                 type="button"
-                className={styles.songMetaBtn}
-                onClick={() => onOpenSong(song.id)}
+                role="tab"
+                aria-selected={importTab === 'local'}
+                className={`${styles.tabBtn} ${importTab === 'local' ? styles.tabBtnActive : ''}`}
+                onClick={() => setImportTab('local')}
               >
-                <span className={styles.songTitle}>{song.title}</span>
-                <span className={styles.songSub}>
-                  <span>{song.artist || 'Tanpa Artis'}</span>
-                  <span>•</span>
-                  <span className="mono">Key {song.defaultKey}</span>
-                  <span>•</span>
-                  <span className="mono">{Math.round(song.defaultBpm)} BPM</span>
-                  {song.capo > 0 && (
-                    <>
-                      <span>•</span>
-                      <span className="mono">Capo {song.capo}</span>
-                    </>
-                  )}
-                  <span className={styles.badge}>{song.sourceType}</span>
-                </span>
+                <FileAudio size={13} />
+                Audio Lokal
               </button>
-
-              <div className={styles.row}>
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  onClick={() => onOpenSong(song.id)}
-                >
-                  <FolderOpen size={14} />
-                  Buka
-                </button>
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  onClick={() => onDeleteSong(song.id)}
-                  title={`Hapus ${song.title}`}
-                  aria-label={`Hapus ${song.title}`}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={importTab === 'youtube'}
+                className={`${styles.tabBtn} ${importTab === 'youtube' ? styles.tabBtnActive : ''}`}
+                onClick={() => setImportTab('youtube')}
+              >
+                <Video size={13} />
+                YouTube
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={importTab === 'chordpro'}
+                className={`${styles.tabBtn} ${importTab === 'chordpro' ? styles.tabBtnActive : ''}`}
+                onClick={() => setImportTab('chordpro')}
+              >
+                <FileText size={13} />
+                Proyek / .cho
+              </button>
             </div>
-          ))
-        )}
+
+            {importTab === 'local' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p className={styles.muted}>
+                  Pilih file audio dari perangkat (MP3, WAV, M4A, FLAC, OGG)
+                  untuk langsung dideteksi chord-nya.
+                </p>
+                <input
+                  type="text"
+                  className={styles.input}
+                  value={localTitle}
+                  onChange={(e) => setLocalTitle(e.target.value)}
+                  placeholder="Judul lagu (opsional, default dari nama file)"
+                  aria-label="Judul lagu lokal"
+                  disabled={importingLocal}
+                />
+                <input
+                  type="text"
+                  className={styles.input}
+                  value={localArtist}
+                  onChange={(e) => setLocalArtist(e.target.value)}
+                  placeholder="Nama artis (opsional)"
+                  aria-label="Nama artis lokal"
+                  disabled={importingLocal}
+                />
+                <label className={styles.dropZone}>
+                  <Upload size={20} style={{ color: 'var(--c-accent)' }} />
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>
+                    {importingLocal ? 'Menyalin & mendeteksi chord...' : 'Pilih File Audio Lokal'}
+                  </span>
+                  <span className={styles.muted} style={{ fontSize: 11 }}>
+                    MP3, WAV, M4A, FLAC, OGG
+                  </span>
+                  <input
+                    type="file"
+                    accept=".mp3,.wav,.m4a,.flac,.ogg,.aac,audio/*"
+                    style={{ display: 'none' }}
+                    disabled={importingLocal}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void handleLocalAudioFile(file);
+                    }}
+                  />
+                </label>
+                {localError && (
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+                    {localError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {importTab === 'youtube' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <p className={styles.muted}>Unduh audio YouTube ke lokal &amp; deteksi chord.</p>
+                  <span className={styles.badge}>
+                    {toolStatus?.ytDlp && toolStatus?.ffmpeg
+                      ? `yt-dlp ${toolStatus.ytDlpVersion}`
+                      : 'Desktop Tauri'}
+                  </span>
+                </div>
+                <div className={styles.row}>
+                  <input
+                    type="url"
+                    className={styles.input}
+                    value={ytUrl}
+                    onChange={(e) => setYtUrl(e.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=..."
+                    aria-label="URL YouTube"
+                    disabled={importingYt}
+                  />
+                  {importingYt ? (
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={handleCancelYoutube}
+                    >
+                      Batal
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      onClick={handleYoutubeImport}
+                      disabled={!ytUrl.trim()}
+                    >
+                      <Download size={14} />
+                      Unduh
+                    </button>
+                  )}
+                </div>
+
+                {ytProgress && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                      <span>{ytProgress.message}</span>
+                      <span className="mono">{ytProgress.percent}%</span>
+                    </div>
+                    <div
+                      style={{
+                        height: 5,
+                        borderRadius: 999,
+                        background: 'var(--c-panel)',
+                        border: '1px solid var(--c-border)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${ytProgress.percent}%`,
+                          height: '100%',
+                          background: 'var(--c-accent)',
+                          transition: 'width 200ms ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {ytError && (
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+                    {ytError}
+                  </p>
+                )}
+
+                <div className={styles.disclaimer}>
+                  <strong>Mode Local-Only:</strong> Audio hanya disimpan di perangkatmu.
+                  Pengguna bertanggung jawab penuh atas hak cipta sumber yang diunduh.
+                </div>
+              </div>
+            )}
+
+            {importTab === 'chordpro' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {onImportProjectJson && (
+                  <label className={styles.btnSecondary} style={{ cursor: 'pointer', justifyContent: 'center' }}>
+                    <FolderOpen size={14} />
+                    Buka File .kordora.json
+                    <input
+                      type="file"
+                      accept=".json,.kordora.json"
+                      style={{ display: 'none' }}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          const raw = await file.text();
+                          await onImportProjectJson(raw);
+                        } catch (err) {
+                          setLocalError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+
+                <p className={styles.muted}>
+                  Atau buat lagu baru / tempel format ChordPro (`.cho`) untuk langsung dilatih di Studio.
+                </p>
+
+                {!showChordProBox ? (
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    style={{ justifyContent: 'center' }}
+                    onClick={() => setShowChordProBox(true)}
+                  >
+                    <Plus size={14} />
+                    Buat / Tempel ChordPro
+                  </button>
+                ) : (
+                  <>
+                    <textarea
+                      className={styles.textarea}
+                      value={rawImport}
+                      onChange={(e) => setRawImport(e.target.value)}
+                      aria-label="Teks ChordPro untuk diimpor"
+                    />
+                    <div className={styles.row} style={{ justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => setShowChordProBox(false)}
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btnPrimary}
+                        onClick={handleImportSubmit}
+                        disabled={saving}
+                      >
+                        {saving ? 'Menyimpan...' : 'Simpan & Buka'}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+        </aside>
       </div>
     </div>
   );

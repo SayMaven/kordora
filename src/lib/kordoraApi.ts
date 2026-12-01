@@ -429,6 +429,24 @@ export const kordoraApi = {
     return null;
   },
 
+  async importLocalAudio(
+    filename: string,
+    bytes: Uint8Array,
+    title?: string,
+    artist?: string,
+  ): Promise<SongRecord> {
+    if (!isTauriRuntime()) {
+      throw new Error('Impor file audio lokal hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<SongRecord>('import_local_audio', bytes, {
+      headers: {
+        'x-filename': encodeURIComponent(filename),
+        'x-title': encodeURIComponent(title ?? ''),
+        'x-artist': encodeURIComponent(artist ?? ''),
+      },
+    });
+  },
+
   async listenYoutubeProgress(
     handler: (evt: YoutubeProgressEvent) => void,
   ): Promise<UnlistenFn> {

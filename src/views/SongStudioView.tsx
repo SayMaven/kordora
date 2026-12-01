@@ -18,6 +18,7 @@ import {
   Play,
   Plus,
   Repeat,
+  Save,
   Search,
   Trash2,
   Volume2,
@@ -121,6 +122,7 @@ export function SongStudioView({
   const [draftChordPro, setDraftChordPro] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzingMode, setAnalyzingMode] = useState<'fast' | 'demucs'>('fast');
+  const [pendingReanalyzeMode, setPendingReanalyzeMode] = useState<'fast' | 'demucs' | null>(null);
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgressEvent | null>(null);
   const [analysisElapsedSec, setAnalysisElapsedSec] = useState(0);
   const [fetchingLyrics, setFetchingLyrics] = useState(false);
@@ -366,6 +368,20 @@ export function SongStudioView({
     return idx >= 0 ? idx : null;
   };
 
+  const handleChangeCapo = (nextCapo: number) => {
+    const clamped = Math.max(0, Math.min(11, nextCapo));
+    setCapo(clamped);
+    if (song && songId && clamped !== song.meta.capo) {
+      void onSaveSongEdit(songId, {
+        ...song,
+        meta: {
+          ...song.meta,
+          capo: clamped,
+        },
+      });
+    }
+  };
+
   const handleSelectChord = (symbol: string, timelineIndex: number | null = null) => {
     setSelectedChord(symbol);
     setSelectedTimelineIdx(timelineIndex);
@@ -579,6 +595,96 @@ export function SongStudioView({
     }
   };
 
+  const handleExportProjectJson = async () => {
+    setAnalyzeError(null);
+    setExportNotice(null);
+    const projectSong: KordoraSong = {
+      ...song,
+      meta: {
+        ...song.meta,
+        capo,
+        defaultBpm: bpm,
+        lyricOffsetMs,
+      },
+    };
+    const safeTitle = song.meta.title
+      .replace(/[\\/:*?"<>|「」『』【】]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .toLowerCase() || 'kordora-project';
+    const filename = `${safeTitle}.kordora.json`;
+    const payload = JSON.stringify(
+      {
+        formatVersion: '1.0',
+        songId,
+        exportedAt: new Date().toISOString(),
+        song: projectSong,
+      },
+      null,
+      2,
+    );
+
+    try {
+      await onSaveSongEdit(songId, projectSong);
+      const savedPath = await kordoraApi.exportChordProFile(filename, payload);
+      if (savedPath) {
+        setExportNotice(`Proyek (.kordora.json) disimpan ke: ${savedPath}`);
+        return;
+      }
+      const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setExportNotice(`Mengunduh proyek ${filename}...`);
+    } catch (err) {
+      setAnalyzeError(
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : String(err),
+      );
+    }
+  };
+
+  const runAudioAnalysisNow = async (mode: 'fast' | 'demucs') => {
+    if (!onAnalyzeAudio) return;
+    const useDemucs = mode === 'demucs';
+    setPendingReanalyzeMode(null);
+    setAnalyzeError(null);
+    setAnalyzingMode(mode);
+    setAnalysisProgress({
+      songId,
+      stage: 'start',
+      percent: 5,
+      message: useDemucs
+        ? 'Menyiapkan pemisahan stem Demucs...'
+        : 'Memulai deteksi chord cepat...',
+    });
+    setAnalyzing(true);
+    try {
+      await onAnalyzeAudio(songId, useDemucs);
+    } catch (err) {
+      setAnalyzeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAnalyzing(false);
+      setAnalysisProgress(null);
+    }
+  };
+
+  const handleRequestAnalysis = (mode: 'fast' | 'demucs') => {
+    if (song.timeline.length > 0) {
+      setPendingReanalyzeMode(mode);
+      return;
+    }
+    void runAudioAnalysisNow(mode);
+  };
+
   const renderInlineDiagram = (symbol: string) => {
     const voicing = chordVoicingCache.get(symbol) ?? buildChord(symbol, tuning);
     if (!voicing) return null;
@@ -603,7 +709,7 @@ export function SongStudioView({
             <button
               type="button"
               className={styles.stepBtn}
-              onClick={() => setCapo((c) => Math.max(0, c - 1))}
+              onClick={() => handleChangeCapo(capo - 1)}
               aria-label="Kurangi capo"
             >
               -
@@ -614,7 +720,7 @@ export function SongStudioView({
             <button
               type="button"
               className={styles.stepBtn}
-              onClick={() => setCapo((c) => Math.min(11, c + 1))}
+              onClick={() => handleChangeCapo(capo + 1)}
               aria-label="Tambah capo"
             >
               +
@@ -666,7 +772,7 @@ export function SongStudioView({
             <button
               type="button"
               className={styles.toggleBtn}
-              onClick={() => setCapo(beginnerCapo)}
+              onClick={() => handleChangeCapo(beginnerCapo)}
               title="Pasang capo ke posisi termudah untuk pemula (seperti mode pemula U-FRET)"
             >
               Capo {beginnerCapo} (Pemula)
@@ -691,27 +797,7 @@ export function SongStudioView({
                 className={`${styles.toggleBtn} ${analyzing && analyzingMode === 'fast' ? styles.toggleBtnActive : ''}`}
                 disabled={analyzing}
                 title="Deteksi chord cepat langsung dari audio (mode standar)"
-                onClick={async () => {
-                  setAnalyzeError(null);
-                  setAnalyzingMode('fast');
-                  setAnalysisProgress({
-                    songId,
-                    stage: 'start',
-                    percent: 5,
-                    message: 'Memulai deteksi chord cepat...',
-                  });
-                  setAnalyzing(true);
-                  try {
-                    await onAnalyzeAudio(songId, false);
-                  } catch (err) {
-                    setAnalyzeError(
-                      err instanceof Error ? err.message : String(err),
-                    );
-                  } finally {
-                    setAnalyzing(false);
-                    setAnalysisProgress(null);
-                  }
-                }}
+                onClick={() => handleRequestAnalysis('fast')}
               >
                 <AudioWaveform size={14} />
                 {analyzing && analyzingMode === 'fast'
@@ -724,27 +810,7 @@ export function SongStudioView({
                 className={`${styles.toggleBtn} ${analyzing && analyzingMode === 'demucs' ? styles.toggleBtnActive : ''}`}
                 disabled={analyzing}
                 title="Pisahkan vokal & drum dengan htdemucs sebelum deteksi chord (lebih lambat di CPU)"
-                onClick={async () => {
-                  setAnalyzeError(null);
-                  setAnalyzingMode('demucs');
-                  setAnalysisProgress({
-                    songId,
-                    stage: 'start',
-                    percent: 5,
-                    message: 'Menyiapkan pemisahan stem Demucs...',
-                  });
-                  setAnalyzing(true);
-                  try {
-                    await onAnalyzeAudio(songId, true);
-                  } catch (err) {
-                    setAnalyzeError(
-                      err instanceof Error ? err.message : String(err),
-                    );
-                  } finally {
-                    setAnalyzing(false);
-                    setAnalysisProgress(null);
-                  }
-                }}
+                onClick={() => handleRequestAnalysis('demucs')}
               >
                 <Layers size={14} />
                 {analyzing && analyzingMode === 'demucs'
@@ -808,6 +874,16 @@ export function SongStudioView({
           >
             <Edit3 size={14} />
             {editMode ? 'Preview Sheet' : 'Edit ChordPro'}
+          </button>
+
+          <button
+            type="button"
+            className={styles.toggleBtn}
+            onClick={handleExportProjectJson}
+            title="Simpan seluruh progress proyek (.kordora.json) sebagai backup portabel"
+          >
+            <Save size={14} />
+            Simpan Proyek
           </button>
 
           <button type="button" className={styles.toggleBtn} onClick={handleExportChordPro}>
@@ -893,6 +969,45 @@ export function SongStudioView({
                 </div>
               )}
             </section>
+          )}
+
+          {pendingReanalyzeMode && !analyzing && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+                padding: '10px 12px',
+                borderRadius: 'var(--r-md)',
+                border: '1px solid var(--c-border)',
+                background: 'var(--c-surface)',
+              }}
+            >
+              <span style={{ fontSize: 12 }}>
+                Lagu ini sudah memiliki <strong>{song.timeline.length} segmen chord</strong>. Timpa dengan deteksi ulang ({pendingReanalyzeMode === 'demucs' ? 'Demucs' : 'Mode Cepat'})?
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}
+                  style={{ height: 28, fontSize: 12 }}
+                  onClick={() => void runAudioAnalysisNow(pendingReanalyzeMode)}
+                >
+                  Ya, Timpa &amp; Deteksi Ulang
+                </button>
+                <button
+                  type="button"
+                  className={styles.toggleBtn}
+                  style={{ height: 28, fontSize: 12 }}
+                  onClick={() => setPendingReanalyzeMode(null)}
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
           )}
 
           {analyzing && (

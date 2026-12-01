@@ -383,45 +383,53 @@ def postprocess_btc_timeline(timeline: list[dict], bpm: float) -> list[dict]:
         return timeline
 
     beat_dur = 60.0 / max(40.0, bpm)
-    min_dur = max(0.72, 1.15 * beat_dur)
+    hard_min_dur = min(0.50, 0.70 * beat_dur)
+    sandwich_min_dur = max(0.75, 1.15 * beat_dur)
 
     # 1. Drop leading N.C. silence if followed by real chords
     items = [dict(s) for s in timeline]
     if len(items) > 1 and items[0]["chord"] == "N.C.":
         items = items[1:]
 
-    # 2. Absorb micro-glitches (< min_dur) into dominant neighbor
+    # 2. Absorb micro-glitches (< hard_min_dur) and short A->B->A sandwich glitches (< sandwich_min_dur),
+    # while preserving valid A->B->C passing chords >= hard_min_dur
     changed = True
     while changed and len(items) > 1:
         changed = False
-        shortest_idx = min(
-            range(len(items)),
-            key=lambda i: items[i]["end"] - items[i]["start"],
-        )
-        dur = items[shortest_idx]["end"] - items[shortest_idx]["start"]
-        if dur >= min_dur:
+        target_idx = None
+        for i in range(len(items)):
+            dur = items[i]["end"] - items[i]["start"]
+            if dur < hard_min_dur:
+                target_idx = i
+                break
+            if 0 < i < len(items) - 1 and dur < sandwich_min_dur:
+                if _base_triad(items[i - 1]["chord"]) == _base_triad(items[i + 1]["chord"]):
+                    target_idx = i
+                    break
+
+        if target_idx is None:
             break
 
         changed = True
-        if shortest_idx == 0:
+        if target_idx == 0:
             items[1]["start"] = items[0]["start"]
             items.pop(0)
-        elif shortest_idx == len(items) - 1:
+        elif target_idx == len(items) - 1:
             items[-2]["end"] = items[-1]["end"]
             items.pop()
         else:
-            prev_seg = items[shortest_idx - 1]
-            next_seg = items[shortest_idx + 1]
+            prev_seg = items[target_idx - 1]
+            next_seg = items[target_idx + 1]
             if prev_seg["chord"] == next_seg["chord"]:
                 prev_seg["end"] = next_seg["end"]
-                items.pop(shortest_idx + 1)
-                items.pop(shortest_idx)
+                items.pop(target_idx + 1)
+                items.pop(target_idx)
             elif (prev_seg["end"] - prev_seg["start"]) >= (next_seg["end"] - next_seg["start"]):
-                prev_seg["end"] = items[shortest_idx]["end"]
-                items.pop(shortest_idx)
+                prev_seg["end"] = items[target_idx]["end"]
+                items.pop(target_idx)
             else:
-                next_seg["start"] = items[shortest_idx]["start"]
-                items.pop(shortest_idx)
+                next_seg["start"] = items[target_idx]["start"]
+                items.pop(target_idx)
 
         items = _merge_consecutive_same(items)
 

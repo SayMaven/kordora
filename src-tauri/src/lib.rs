@@ -45,6 +45,7 @@ pub fn run() {
             commands::fetch_song_lyrics,
             commands::search_song_lyrics,
             commands::export_chordpro_file,
+            commands::import_local_audio,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kordora application");
