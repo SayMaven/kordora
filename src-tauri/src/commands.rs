@@ -186,6 +186,45 @@ pub async fn search_song_lyrics(
 }
 
 #[tauri::command]
+pub async fn align_plain_lyrics(
+    app: AppHandle,
+    db: State<'_, Database>,
+    song_id: String,
+    plain_lyrics: String,
+    model: Option<String>,
+    language: Option<String>,
+) -> KordoraResult<crate::analyzer::LyricAlignmentResult> {
+    let song = db.get_song(&song_id)?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(format!("App data dir error: {e}")))?;
+    let model_cache_dir = crate::analyzer::resolve_model_cache_dir(Some(&db), &app_data_dir);
+    let audio_path = std::path::PathBuf::from(&song.audio_path);
+    let model_name = model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("small")
+        .to_string();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::analyzer::run_python_aligner(
+            &app,
+            &app_data_dir,
+            &model_cache_dir,
+            &song_id,
+            &audio_path,
+            &plain_lyrics,
+            &model_name,
+            language.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| crate::error::KordoraError::InvalidInput(format!("Alignment task error: {e}")))?
+}
+
+#[tauri::command]
 pub fn export_chordpro_file(
     app: AppHandle,
     filename: String,
@@ -428,4 +467,343 @@ pub async fn import_local_audio(
     })
     .await
     .map_err(|e| KordoraError::InvalidInput(format!("Local audio import error: {e}")))?
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageCacheInfo {
+    pub app_data_dir: String,
+    pub model_cache_dir: String,
+    pub huggingface_bytes: u64,
+    pub torch_bytes: u64,
+    pub whisper_bytes: u64,
+    pub model_cache_bytes: u64,
+    pub media_bytes: u64,
+    pub stems_bytes: u64,
+    pub tmp_bytes: u64,
+    pub db_bytes: u64,
+    pub btc_installed: bool,
+    pub demucs_installed: bool,
+    pub downloaded_whisper_models: Vec<String>,
+}
+
+fn has_non_empty_dir(path: &Path) -> bool {
+    std::fs::read_dir(path)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
+}
+
+fn dir_size_bytes(path: &Path) -> u64 {
+    if !path.exists() {
+        return 0;
+    }
+    if path.is_file() {
+        return path.metadata().map(|m| m.len()).unwrap_or(0);
+    }
+    let mut total = 0u64;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                total += dir_size_bytes(&p);
+            } else if let Ok(meta) = entry.metadata() {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+fn compute_stems_size_bytes(media_dir: &Path) -> u64 {
+    if !media_dir.exists() {
+        return 0;
+    }
+    let mut total = 0u64;
+    if let Ok(entries) = std::fs::read_dir(media_dir) {
+        for entry in entries.flatten() {
+            let stems = entry.path().join("stems");
+            if stems.exists() {
+                total += dir_size_bytes(&stems);
+            }
+        }
+    }
+    total
+}
+
+fn list_whisper_models(whisper_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(whisper_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file()
+                && p.extension().and_then(|e| e.to_str()) == Some("pt")
+                && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+            {
+                out.push(stem.to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn build_storage_cache_info(db: &Database, app_data_dir: &Path) -> StorageCacheInfo {
+    let model_cache_dir = crate::analyzer::resolve_model_cache_dir(Some(db), app_data_dir);
+    let hf_bytes = dir_size_bytes(&model_cache_dir.join("huggingface"));
+    let torch_bytes = dir_size_bytes(&model_cache_dir.join("torch"));
+    let whisper_dir = model_cache_dir.join("whisper");
+    let whisper_bytes = dir_size_bytes(&whisper_dir);
+    let hf_hub = model_cache_dir.join("huggingface").join("hub");
+    let btc_installed =
+        has_non_empty_dir(&hf_hub.join("models--puar-playground--btc-chord").join("snapshots"));
+    let demucs_installed =
+        has_non_empty_dir(&hf_hub.join("models--adefossez--HTDemucs").join("snapshots"))
+            || has_non_empty_dir(&model_cache_dir.join("torch").join("hub").join("checkpoints"));
+    let media_dir = app_data_dir.join("media");
+    let media_bytes = dir_size_bytes(&media_dir);
+    let stems_bytes = compute_stems_size_bytes(&media_dir);
+    let tmp_bytes = dir_size_bytes(&app_data_dir.join("tmp"));
+    let db_bytes = dir_size_bytes(&app_data_dir.join("kordora.db"))
+        + dir_size_bytes(&app_data_dir.join("kordora.db-wal"))
+        + dir_size_bytes(&app_data_dir.join("kordora.db-shm"));
+
+    StorageCacheInfo {
+        app_data_dir: app_data_dir.to_string_lossy().to_string(),
+        model_cache_dir: model_cache_dir.to_string_lossy().to_string(),
+        huggingface_bytes: hf_bytes,
+        torch_bytes,
+        whisper_bytes,
+        model_cache_bytes: hf_bytes + torch_bytes + whisper_bytes,
+        media_bytes,
+        stems_bytes,
+        tmp_bytes,
+        db_bytes,
+        btc_installed,
+        demucs_installed,
+        downloaded_whisper_models: list_whisper_models(&whisper_dir),
+    }
+}
+
+fn move_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if !src.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            move_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            if dst_path.exists() {
+                let _ = std::fs::remove_file(&dst_path);
+            }
+            if std::fs::rename(&src_path, &dst_path).is_err() {
+                std::fs::copy(&src_path, &dst_path)?;
+                let _ = std::fs::remove_file(&src_path);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(src);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_storage_cache_info(
+    app: AppHandle,
+    db: State<'_, Database>,
+) -> KordoraResult<StorageCacheInfo> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    Ok(build_storage_cache_info(&db, &app_data_dir))
+}
+
+#[tauri::command]
+pub async fn migrate_model_cache(
+    app: AppHandle,
+    new_dir: String,
+) -> KordoraResult<StorageCacheInfo> {
+    let trimmed = new_dir.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(KordoraError::InvalidInput(
+            "Lokasi folder cache tidak boleh kosong".to_string(),
+        ));
+    }
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    let app_clone = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app_clone.state::<Database>();
+        let old_dir = crate::analyzer::resolve_model_cache_dir(Some(&db), &app_data_dir);
+        let target_dir = std::path::PathBuf::from(&trimmed);
+        std::fs::create_dir_all(&target_dir)?;
+
+        if old_dir != target_dir {
+            for sub in ["huggingface", "torch", "whisper"] {
+                let src = old_dir.join(sub);
+                let dst = target_dir.join(sub);
+                if src.exists() {
+                    move_dir_recursive(&src, &dst)?;
+                }
+            }
+        }
+
+        let json_val = serde_json::to_string(&target_dir.to_string_lossy().to_string())?;
+        db.save_setting("modelCacheDir", &json_val)?;
+        Ok(build_storage_cache_info(&db, &app_data_dir))
+    })
+    .await
+    .map_err(|e| KordoraError::InvalidInput(format!("Gagal memindahkan cache: {e}")))?
+}
+
+#[tauri::command]
+pub async fn clear_cache_data(
+    app: AppHandle,
+    target: String,
+) -> KordoraResult<StorageCacheInfo> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    let app_clone = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app_clone.state::<Database>();
+        let model_cache_dir = crate::analyzer::resolve_model_cache_dir(Some(&db), &app_data_dir);
+
+        match target.as_str() {
+            "models" | "all" => {
+                for sub in ["huggingface", "torch", "whisper"] {
+                    let p = model_cache_dir.join(sub);
+                    if p.exists() {
+                        let _ = std::fs::remove_dir_all(&p);
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        if target == "stems" || target == "all" {
+            let media_dir = app_data_dir.join("media");
+            if let Ok(entries) = std::fs::read_dir(&media_dir) {
+                for entry in entries.flatten() {
+                    let stems = entry.path().join("stems");
+                    if stems.exists() {
+                        let _ = std::fs::remove_dir_all(&stems);
+                    }
+                }
+            }
+        }
+
+        if target == "tmp" || target == "all" {
+            let tmp_dir = app_data_dir.join("tmp");
+            if tmp_dir.exists() {
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                let _ = std::fs::create_dir_all(&tmp_dir);
+            }
+        }
+
+        Ok(build_storage_cache_info(&db, &app_data_dir))
+    })
+    .await
+    .map_err(|e| KordoraError::InvalidInput(format!("Gagal menghapus cache: {e}")))?
+}
+
+#[tauri::command]
+pub fn open_folder_path(path: String) -> KordoraResult<()> {
+    let target = Path::new(path.trim());
+    if !target.exists() {
+        std::fs::create_dir_all(target)?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(target)
+            .spawn()
+            .map_err(|e| KordoraError::InvalidInput(format!("Gagal membuka folder: {e}")))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(target).spawn()?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open").arg(target).spawn()?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn download_ai_model(
+    app: AppHandle,
+    model_key: String,
+) -> KordoraResult<StorageCacheInfo> {
+    let key = model_key.trim().to_string();
+    if key.is_empty() {
+        return Err(KordoraError::InvalidInput("Kunci model kosong".to_string()));
+    }
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    let app_clone = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app_clone.state::<Database>();
+        let model_cache_dir = crate::analyzer::resolve_model_cache_dir(Some(&db), &app_data_dir);
+        crate::analyzer::run_python_model_download(&app_clone, &app_data_dir, &model_cache_dir, &key)?;
+        Ok(build_storage_cache_info(&db, &app_data_dir))
+    })
+    .await
+    .map_err(|e| KordoraError::InvalidInput(format!("Gagal mengunduh model: {e}")))?
+}
+
+#[tauri::command]
+pub async fn delete_ai_model(
+    app: AppHandle,
+    model_key: String,
+) -> KordoraResult<StorageCacheInfo> {
+    let key = model_key.trim().to_string();
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    let app_clone = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app_clone.state::<Database>();
+        let model_cache_dir = crate::analyzer::resolve_model_cache_dir(Some(&db), &app_data_dir);
+        let hf_hub = model_cache_dir.join("huggingface").join("hub");
+
+        if key == "btc" {
+            let p = hf_hub.join("models--puar-playground--btc-chord");
+            if p.exists() {
+                let _ = std::fs::remove_dir_all(p);
+            }
+        } else if key == "demucs" {
+            let p = hf_hub.join("models--adefossez--HTDemucs");
+            if p.exists() {
+                let _ = std::fs::remove_dir_all(p);
+            }
+            let checkpoints = model_cache_dir.join("torch").join("hub").join("checkpoints");
+            if checkpoints.exists() {
+                let _ = std::fs::remove_dir_all(checkpoints);
+            }
+        } else if let Some(size) = key.strip_prefix("whisper:") {
+            let pt = model_cache_dir.join("whisper").join(format!("{size}.pt"));
+            if pt.exists() {
+                let _ = std::fs::remove_file(pt);
+            }
+        }
+
+        Ok(build_storage_cache_info(&db, &app_data_dir))
+    })
+    .await
+    .map_err(|e| KordoraError::InvalidInput(format!("Gagal menghapus model: {e}")))?
 }

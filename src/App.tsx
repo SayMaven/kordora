@@ -16,6 +16,12 @@ import { ChordLabView } from './views/ChordLabView';
 import { CollectionsView } from './views/CollectionsView';
 import { LibraryView } from './views/LibraryView';
 import { PracticeView } from './views/PracticeView';
+import {
+  SettingsView,
+  type AlignLanguageOption,
+  type ChordEngineOption,
+  type WhisperModelOption,
+} from './views/SettingsView';
 import { SongStudioView } from './views/SongStudioView';
 import styles from './App.module.css';
 
@@ -40,6 +46,10 @@ const ROUTE_TITLES: Record<StudioRoute, { title: string; subtitle: string }> = {
     title: 'Practice & Insights',
     subtitle: 'Jurnal latihan & grass heatmap OKLCH',
   },
+  settings: {
+    title: 'Pengaturan',
+    subtitle: 'Tampilan, preferensi gitar, komponen AI & penyimpanan',
+  },
 };
 
 export function App() {
@@ -49,6 +59,10 @@ export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [leftHanded, setLeftHanded] = useState(false);
   const [tuningId, setTuningId] = useState('standard');
+  const [chordEngine, setChordEngine] = useState<ChordEngineOption>('btc-transformer');
+  const [defaultUseDemucs, setDefaultUseDemucs] = useState(false);
+  const [whisperModel, setWhisperModel] = useState<WhisperModelOption>('small');
+  const [alignLanguage, setAlignLanguage] = useState<AlignLanguageOption>('auto');
 
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [songs, setSongs] = useState<SongSummary[]>([]);
@@ -106,6 +120,32 @@ export function App() {
             if (entry.key === 'lastSongId' && typeof val === 'string') {
               savedLastSongId = val;
             }
+            if (
+              entry.key === 'chordEngine' &&
+              (val === 'btc-transformer' || val === 'crema-onnx' || val === 'dsp-fallback')
+            ) {
+              setChordEngine(val);
+            }
+            if (entry.key === 'defaultUseDemucs' && typeof val === 'boolean') {
+              setDefaultUseDemucs(val);
+            }
+            if (
+              entry.key === 'whisperModel' &&
+              (val === 'tiny' ||
+                val === 'base' ||
+                val === 'small' ||
+                val === 'medium' ||
+                val === 'large-v3' ||
+                val === 'turbo')
+            ) {
+              setWhisperModel(val);
+            }
+            if (
+              entry.key === 'alignLanguage' &&
+              (val === 'auto' || val === 'id' || val === 'ja' || val === 'en')
+            ) {
+              setAlignLanguage(val);
+            }
           } catch {
             // Ignore malformed individual setting
           }
@@ -162,6 +202,30 @@ export function App() {
   const handleChangeTuning = (presetId: string) => {
     setTuningId(presetId);
     void kordoraApi.saveSetting('tuningId', presetId);
+  };
+
+  const handleChangeChordEngine = (engine: ChordEngineOption) => {
+    setChordEngine(engine);
+    void kordoraApi.saveSetting('chordEngine', engine);
+    showToast(`Engine chord diatur ke ${engine}`);
+  };
+
+  const handleToggleDefaultDemucs = () => {
+    const next = !defaultUseDemucs;
+    setDefaultUseDemucs(next);
+    void kordoraApi.saveSetting('defaultUseDemucs', next);
+    showToast(next ? 'Demucs stem separation diaktifkan default' : 'Demucs default dinonaktifkan');
+  };
+
+  const handleChangeWhisperModel = (model: WhisperModelOption) => {
+    setWhisperModel(model);
+    void kordoraApi.saveSetting('whisperModel', model);
+    showToast(`Model Auto-Sync Lirik diatur ke ${model}`);
+  };
+
+  const handleChangeAlignLanguage = (lang: AlignLanguageOption) => {
+    setAlignLanguage(lang);
+    void kordoraApi.saveSetting('alignLanguage', lang);
   };
 
   const handleOpenSong = async (songId: string) => {
@@ -345,6 +409,8 @@ export function App() {
               tuning={tuning}
               leftHanded={leftHanded}
               focusMode={focusMode}
+              whisperModel={whisperModel}
+              alignLanguage={alignLanguage}
               onToggleFocusMode={() => setFocusMode((f) => !f)}
               onSaveSongEdit={handleSaveSongEdit}
               onAnalyzeAudio={handleAnalyzeSong}
@@ -373,6 +439,26 @@ export function App() {
 
           {route === 'practice' && (
             <PracticeView logs={practiceLogs} onAddLog={handleAddPracticeLog} />
+          )}
+
+          {route === 'settings' && (
+            <SettingsView
+              theme={theme}
+              onToggleTheme={handleToggleTheme}
+              leftHanded={leftHanded}
+              onToggleLeftHanded={handleToggleLeftHanded}
+              tuningId={tuningId}
+              onChangeTuning={handleChangeTuning}
+              chordEngine={chordEngine}
+              onChangeChordEngine={handleChangeChordEngine}
+              defaultUseDemucs={defaultUseDemucs}
+              onToggleDefaultDemucs={handleToggleDefaultDemucs}
+              whisperModel={whisperModel}
+              onChangeWhisperModel={handleChangeWhisperModel}
+              alignLanguage={alignLanguage}
+              onChangeAlignLanguage={handleChangeAlignLanguage}
+              onNotify={showToast}
+            />
           )}
         </div>
       </main>

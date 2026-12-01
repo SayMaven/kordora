@@ -126,6 +126,30 @@ export interface LyricsFetchResult {
   matchedArtist: string | null;
 }
 
+export interface LyricAlignmentResult {
+  syncedLrc: string;
+  lineCount: number;
+  model: string;
+  usedVocalStem: boolean;
+  language: string;
+}
+
+export interface StorageCacheInfo {
+  appDataDir: string;
+  modelCacheDir: string;
+  huggingfaceBytes: number;
+  torchBytes: number;
+  whisperBytes: number;
+  modelCacheBytes: number;
+  mediaBytes: number;
+  stemsBytes: number;
+  tmpBytes: number;
+  dbBytes: number;
+  btcInstalled: boolean;
+  demucsInstalled: boolean;
+  downloadedWhisperModels: string[];
+}
+
 export interface LyricsCandidate {
   source: string;
   trackName: string | null;
@@ -422,6 +446,23 @@ export const kordoraApi = {
     });
   },
 
+  async alignPlainLyrics(
+    songId: string,
+    plainLyrics: string,
+    model = 'small',
+    language?: string,
+  ): Promise<LyricAlignmentResult> {
+    if (!isTauriRuntime()) {
+      throw new Error('Auto-sync lirik AI hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<LyricAlignmentResult>('align_plain_lyrics', {
+      songId,
+      plainLyrics,
+      model,
+      language,
+    });
+  },
+
   async exportChordProFile(filename: string, content: string): Promise<string | null> {
     if (isTauriRuntime()) {
       return invoke<string>('export_chordpro_file', { filename, content });
@@ -452,6 +493,55 @@ export const kordoraApi = {
   ): Promise<UnlistenFn> {
     if (isTauriRuntime()) {
       return listen<YoutubeProgressEvent>('youtube-progress', (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+
+  async getStorageCacheInfo(): Promise<StorageCacheInfo | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<StorageCacheInfo>('get_storage_cache_info');
+  },
+
+  async migrateModelCache(newDir: string): Promise<StorageCacheInfo> {
+    if (!isTauriRuntime()) {
+      throw new Error('Pengelolaan cache hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<StorageCacheInfo>('migrate_model_cache', { newDir });
+  },
+
+  async clearCacheData(target: 'models' | 'stems' | 'tmp' | 'all'): Promise<StorageCacheInfo> {
+    if (!isTauriRuntime()) {
+      throw new Error('Pembersihan cache hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<StorageCacheInfo>('clear_cache_data', { target });
+  },
+
+  async openFolderPath(path: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke<void>('open_folder_path', { path });
+  },
+
+  async downloadAiModel(modelKey: string): Promise<StorageCacheInfo> {
+    if (!isTauriRuntime()) {
+      throw new Error('Unduhan model AI hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<StorageCacheInfo>('download_ai_model', { modelKey });
+  },
+
+  async deleteAiModel(modelKey: string): Promise<StorageCacheInfo> {
+    if (!isTauriRuntime()) {
+      throw new Error('Penghapusan model AI hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<StorageCacheInfo>('delete_ai_model', { modelKey });
+  },
+
+  async listenModelDownloadProgress(
+    handler: (evt: AnalysisProgressEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<AnalysisProgressEvent>('model-download-progress', (event) => {
         handler(event.payload);
       });
     }

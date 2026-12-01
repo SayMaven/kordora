@@ -89,6 +89,8 @@ interface SongStudioViewProps {
   tuning: TuningPreset;
   leftHanded: boolean;
   focusMode: boolean;
+  whisperModel?: string;
+  alignLanguage?: string;
   onToggleFocusMode: () => void;
   onSaveSongEdit: (songId: string, updated: KordoraSong) => Promise<void>;
   onAnalyzeAudio?: (songId: string, useDemucs?: boolean) => Promise<void>;
@@ -103,6 +105,8 @@ export function SongStudioView({
   tuning,
   leftHanded,
   focusMode,
+  whisperModel = 'small',
+  alignLanguage = 'auto',
   onToggleFocusMode,
   onSaveSongEdit,
   onAnalyzeAudio,
@@ -126,6 +130,7 @@ export function SongStudioView({
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgressEvent | null>(null);
   const [analysisElapsedSec, setAnalysisElapsedSec] = useState(0);
   const [fetchingLyrics, setFetchingLyrics] = useState(false);
+  const [aligningLyrics, setAligningLyrics] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [lyricsModalOpen, setLyricsModalOpen] = useState(false);
@@ -214,8 +219,12 @@ export function SongStudioView({
     if (!song) return;
     setCapo(song.meta.capo);
     setBpm(song.meta.defaultBpm || 100);
-    setDraftChordPro(songToChordPro(song));
     setLyricOffsetMs(song.meta.lyricOffsetMs ?? 0);
+  }, [songId]);
+
+  useEffect(() => {
+    if (!song) return;
+    setDraftChordPro(songToChordPro(song));
   }, [song]);
 
   useEffect(() => {
@@ -539,6 +548,34 @@ export function SongStudioView({
     }
   };
 
+  const handleAutoAlignLyrics = async (rawPlainText: string) => {
+    const cleaned = rawPlainText.trim();
+    if (!cleaned || aligningLyrics) return;
+    setLyricsSearchError(null);
+    setAligningLyrics(true);
+    try {
+      const res = await kordoraApi.alignPlainLyrics(
+        songId,
+        cleaned,
+        whisperModel,
+        alignLanguage === 'auto' ? undefined : alignLanguage,
+      );
+      setManualLrcText(res.syncedLrc);
+      await applyLyricsToSong(res.syncedLrc, null);
+      setLyricsModalOpen(false);
+    } catch (err) {
+      setLyricsSearchError(
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : String(err),
+      );
+    } finally {
+      setAligningLyrics(false);
+    }
+  };
+
   const handleSearchLyricsCandidates = async (
     customTrack?: string,
     customArtist?: string,
@@ -577,25 +614,38 @@ export function SongStudioView({
     }
   };
 
+  const saveTimelineEdit = async (nextTimeline: KordoraSong['timeline']) => {
+    await onSaveSongEdit(songId, {
+      ...song,
+      meta: {
+        ...song.meta,
+        capo,
+        defaultBpm: bpm,
+        lyricOffsetMs,
+      },
+      timeline: nextTimeline,
+    });
+  };
+
   const handleApplyTimelineQuickEdit = async () => {
     if (selectedTimelineIdx === null || !quickEditChord.trim()) return;
     const soundingReplacement = transposeChordSymbol(quickEditChord.trim(), -netShift);
     const res = replaceTimelineChord(song.timeline, selectedTimelineIdx, soundingReplacement);
-    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    await saveTimelineEdit(res.timeline);
     setSelectedChord(quickEditChord.trim());
   };
 
   const handleDeleteTimelineSegment = async () => {
     if (selectedTimelineIdx === null) return;
     const res = deleteTimelineChord(song.timeline, selectedTimelineIdx);
-    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    await saveTimelineEdit(res.timeline);
     syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
   };
 
   const handleMergeTimelineSegment = async (direction: 'prev' | 'next') => {
     if (selectedTimelineIdx === null) return;
     const res = mergeTimelineChord(song.timeline, selectedTimelineIdx, direction);
-    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    await saveTimelineEdit(res.timeline);
     syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
   };
 
@@ -603,14 +653,14 @@ export function SongStudioView({
     if (selectedTimelineIdx === null || !quickEditChord.trim()) return;
     const soundingInsert = transposeChordSymbol(quickEditChord.trim(), -netShift);
     const res = insertTimelineChordAfter(song.timeline, selectedTimelineIdx, soundingInsert);
-    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    await saveTimelineEdit(res.timeline);
     syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
   };
 
   const handleShiftTimelineSegment = async (deltaSec: number) => {
     if (selectedTimelineIdx === null) return;
     const res = shiftTimelineChordStart(song.timeline, selectedTimelineIdx, deltaSec);
-    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    await saveTimelineEdit(res.timeline);
     syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
   };
 
@@ -629,7 +679,7 @@ export function SongStudioView({
       audioPath: song.meta.audioPath,
       audioHash: song.meta.audioHash,
       syncedLrc: song.meta.syncedLrc,
-      lyricOffsetMs: song.meta.lyricOffsetMs,
+      lyricOffsetMs,
     });
     const soundingSong = transposeSong(parsed, -netShift);
     soundingSong.meta.capo = capo;
@@ -1783,6 +1833,18 @@ export function SongStudioView({
                               <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
                                 {cand.syncedLrc ? 'Synced LRC' : 'Plain'}
                               </span>
+                              {!cand.syncedLrc && cand.plainLyrics && (
+                                <button
+                                  type="button"
+                                  className={styles.toggleBtn}
+                                  style={{ height: 28, fontSize: 12 }}
+                                  disabled={aligningLyrics}
+                                  onClick={() => handleAutoAlignLyrics(cand.plainLyrics!)}
+                                  title="Buat timestamp otomatis dengan stable-ts (model small)"
+                                >
+                                  {aligningLyrics ? 'Menyelaraskan...' : 'Auto-Sync AI'}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}
@@ -1830,6 +1892,17 @@ export function SongStudioView({
                     >
                       Batal
                     </button>
+                    {manualLrcText.trim().length > 0 && !/\[\d{1,2}:\d{2}/.test(manualLrcText) && (
+                      <button
+                        type="button"
+                        className={styles.toggleBtn}
+                        disabled={aligningLyrics}
+                        onClick={() => handleAutoAlignLyrics(manualLrcText)}
+                        title={`Buat timestamp otomatis dari plain lyrics menggunakan stable-ts (${whisperModel})`}
+                      >
+                        {aligningLyrics ? 'Auto-Sync AI...' : `Auto-Sync AI (${whisperModel})`}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}

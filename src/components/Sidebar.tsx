@@ -8,11 +8,12 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
   Sun,
 } from 'lucide-react';
 import styles from './Sidebar.module.css';
 
-export type StudioRoute = 'library' | 'studio' | 'lab' | 'collections' | 'practice';
+export type StudioRoute = 'library' | 'studio' | 'lab' | 'collections' | 'practice' | 'settings';
 
 interface SidebarProps {
   route: StudioRoute;
@@ -35,6 +36,7 @@ const NAV_ITEMS: readonly {
   { id: 'lab', label: 'Chord & Fret Lab', Icon: Guitar },
   { id: 'collections', label: 'Collections', Icon: Bookmark },
   { id: 'practice', label: 'Practice & Insights', Icon: Activity },
+  { id: 'settings', label: 'Pengaturan', Icon: Settings },
 ];
 
 export function Sidebar({

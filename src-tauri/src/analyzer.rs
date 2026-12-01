@@ -16,6 +16,18 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const ANALYZE_SCRIPT: &str = include_str!("../python/analyze_audio.py");
+const ALIGN_SCRIPT: &str = include_str!("../python/align_lyrics.py");
+const MANAGE_MODELS_SCRIPT: &str = include_str!("../python/manage_models.py");
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricAlignmentResult {
+    pub synced_lrc: String,
+    pub line_count: usize,
+    pub model: String,
+    pub used_vocal_stem: bool,
+    pub language: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,36 +88,62 @@ pub struct AnalysisProgressEvent {
     pub message: String,
 }
 
-pub fn run_python_analyzer(
+pub fn resolve_model_cache_dir(db: Option<&Database>, app_data_dir: &Path) -> PathBuf {
+    if let Some(database) = db
+        && let Ok(entries) = database.get_settings()
+        && let Some(entry) = entries.into_iter().find(|e| e.key == "modelCacheDir")
+        && let Ok(serde_json::Value::String(custom)) =
+            serde_json::from_str::<serde_json::Value>(&entry.value_json)
+    {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    let preferred_d = PathBuf::from(r"D:\Kordora\models");
+    if preferred_d.exists() {
+        return preferred_d;
+    }
+    app_data_dir.join("models")
+}
+
+fn run_python_script_with_progress(
     app: &AppHandle,
     app_data_dir: &Path,
+    model_cache_dir: &Path,
     song_id: &str,
-    audio_path: &Path,
-    use_demucs: bool,
-) -> KordoraResult<AudioAnalysisResult> {
-    if !audio_path.exists() {
-        return Err(KordoraError::NotFound(format!(
-            "File audio tidak ditemukan: {}",
-            audio_path.display()
-        )));
-    }
-
+    script_name: &str,
+    script_source: &str,
+    args: &[String],
+    event_name: &str,
+) -> KordoraResult<Vec<u8>> {
     let bin_dir = app_data_dir.join("bin");
     std::fs::create_dir_all(&bin_dir)?;
-    let script_path = bin_dir.join("analyze_audio.py");
-    std::fs::write(&script_path, ANALYZE_SCRIPT)?;
+    let script_path = bin_dir.join(script_name);
+    std::fs::write(&script_path, script_source)?;
+
+    let hf_dir = model_cache_dir.join("huggingface");
+    let torch_dir = model_cache_dir.join("torch");
+    let _ = std::fs::create_dir_all(&hf_dir);
+    let _ = std::fs::create_dir_all(&torch_dir);
 
     let python_exe = resolve_python_executable(app_data_dir);
-    let mode_flag = if use_demucs { "--demucs" } else { "--no-demucs" };
-    let mut child = new_command(&python_exe.to_string_lossy())
-        .arg(&script_path)
-        .arg(audio_path)
-        .arg(mode_flag)
+    let mut cmd = new_command(&python_exe.to_string_lossy());
+    cmd.env("HF_HOME", &hf_dir);
+    cmd.env("TORCH_HOME", &torch_dir);
+    cmd.env("XDG_CACHE_HOME", model_cache_dir);
+    cmd.env("KORDORA_CACHE_DIR", model_cache_dir);
+    cmd.arg(&script_path);
+    for arg in args {
+        cmd.arg(arg);
+    }
+    let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan Python analyzer: {e}")))?;
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan Python sidecar: {e}")))?;
 
+    let event = event_name.to_string();
     let stderr_handle = child.stderr.take().map(|stderr| {
         let app_clone = app.clone();
         let sid = song_id.to_string();
@@ -118,7 +156,7 @@ pub fn run_python_analyzer(
                         let stage = v
                             .get("stage")
                             .and_then(|x| x.as_str())
-                            .unwrap_or("analyzing")
+                            .unwrap_or("processing")
                             .to_string();
                         let percent = v.get("percent").and_then(|x| x.as_u64()).unwrap_or(0) as u8;
                         let message = v
@@ -127,7 +165,7 @@ pub fn run_python_analyzer(
                             .unwrap_or("")
                             .to_string();
                         let _ = app_clone.emit(
-                            "analysis-progress",
+                            &event,
                             AnalysisProgressEvent {
                                 song_id: sid.clone(),
                                 stage,
@@ -152,7 +190,7 @@ pub fn run_python_analyzer(
 
     let status = child
         .wait()
-        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menunggu Python analyzer: {e}")))?;
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menunggu Python sidecar: {e}")))?;
     let stderr_text = stderr_handle
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
@@ -160,14 +198,120 @@ pub fn run_python_analyzer(
     if !status.success() {
         let stdout_text = String::from_utf8_lossy(&stdout_buf);
         return Err(KordoraError::InvalidInput(format!(
-            "Analisis audio gagal: {} {}",
+            "Proses Python gagal: {} {}",
             stdout_text.trim(),
             stderr_text.trim()
         )));
     }
 
+    Ok(stdout_buf)
+}
+
+pub fn run_python_analyzer(
+    app: &AppHandle,
+    app_data_dir: &Path,
+    model_cache_dir: &Path,
+    song_id: &str,
+    audio_path: &Path,
+    use_demucs: bool,
+) -> KordoraResult<AudioAnalysisResult> {
+    if !audio_path.exists() {
+        return Err(KordoraError::NotFound(format!(
+            "File audio tidak ditemukan: {}",
+            audio_path.display()
+        )));
+    }
+
+    let mode_flag = if use_demucs { "--demucs" } else { "--no-demucs" }.to_string();
+    let args = vec![audio_path.to_string_lossy().to_string(), mode_flag];
+    let stdout_buf = run_python_script_with_progress(
+        app,
+        app_data_dir,
+        model_cache_dir,
+        song_id,
+        "analyze_audio.py",
+        ANALYZE_SCRIPT,
+        &args,
+        "analysis-progress",
+    )?;
+
     let result: AudioAnalysisResult = serde_json::from_slice(&stdout_buf)?;
     Ok(result)
+}
+
+pub fn run_python_aligner(
+    app: &AppHandle,
+    app_data_dir: &Path,
+    model_cache_dir: &Path,
+    song_id: &str,
+    audio_path: &Path,
+    plain_lyrics: &str,
+    model: &str,
+    language: Option<&str>,
+) -> KordoraResult<LyricAlignmentResult> {
+    if !audio_path.exists() {
+        return Err(KordoraError::NotFound(format!(
+            "File audio tidak ditemukan: {}",
+            audio_path.display()
+        )));
+    }
+    if plain_lyrics.trim().is_empty() {
+        return Err(KordoraError::InvalidInput(
+            "Teks lirik polos tidak boleh kosong".to_string(),
+        ));
+    }
+
+    let tmp_dir = app_data_dir.join("tmp");
+    std::fs::create_dir_all(&tmp_dir)?;
+    let lyrics_file = tmp_dir.join(format!("align_{song_id}.txt"));
+    std::fs::write(&lyrics_file, plain_lyrics)?;
+
+    let mut args = vec![
+        audio_path.to_string_lossy().to_string(),
+        lyrics_file.to_string_lossy().to_string(),
+        "--model".to_string(),
+        model.to_string(),
+    ];
+    if let Some(lang) = language.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--language".to_string());
+        args.push(lang.to_string());
+    }
+
+    let res = run_python_script_with_progress(
+        app,
+        app_data_dir,
+        model_cache_dir,
+        song_id,
+        "align_lyrics.py",
+        ALIGN_SCRIPT,
+        &args,
+        "lyric-align-progress",
+    );
+    let _ = std::fs::remove_file(&lyrics_file);
+    let stdout_buf = res?;
+
+    let result: LyricAlignmentResult = serde_json::from_slice(&stdout_buf)?;
+    Ok(result)
+}
+
+pub fn run_python_model_download(
+    app: &AppHandle,
+    app_data_dir: &Path,
+    model_cache_dir: &Path,
+    model_key: &str,
+) -> KordoraResult<()> {
+    let args = vec!["download".to_string(), model_key.to_string()];
+    run_python_script_with_progress(
+        app,
+        app_data_dir,
+        model_cache_dir,
+        model_key,
+        "manage_models.py",
+        MANAGE_MODELS_SCRIPT,
+        &args,
+        "model-download-progress",
+    )?;
+    Ok(())
 }
 
 pub fn build_sections_from_timeline(timeline: &[AnalyzedTimelineEvent]) -> serde_json::Value {
@@ -211,9 +355,11 @@ pub fn analyze_and_update_song(
         ));
     }
 
+    let model_cache_dir = resolve_model_cache_dir(Some(db), app_data_dir);
     let analysis = run_python_analyzer(
         app,
         app_data_dir,
+        &model_cache_dir,
         song_id,
         Path::new(&existing.audio_path),
         use_demucs,
