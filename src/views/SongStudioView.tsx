@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  AudioWaveform,
   BookmarkPlus,
   ChevronDown,
   ChevronUp,
@@ -10,13 +11,14 @@ import {
   GitMerge,
   Grid,
   Languages,
+  Layers,
   Maximize2,
   Minimize2,
   Pause,
   Play,
   Plus,
   Repeat,
-  Sparkles,
+  Search,
   Trash2,
   Volume2,
   X,
@@ -29,7 +31,13 @@ import {
   insertTimelineChordAfter,
   mergeTimelineChord,
   replaceTimelineChord,
+  shiftTimelineChordStart,
 } from '../domain/timelineEdit';
+import {
+  kordoraApi,
+  type AnalysisProgressEvent,
+  type LyricsCandidate,
+} from '../lib/kordoraApi';
 import {
   buildChord,
   findVoicings,
@@ -82,7 +90,7 @@ interface SongStudioViewProps {
   focusMode: boolean;
   onToggleFocusMode: () => void;
   onSaveSongEdit: (songId: string, updated: KordoraSong) => Promise<void>;
-  onAnalyzeAudio?: (songId: string) => Promise<void>;
+  onAnalyzeAudio?: (songId: string, useDemucs?: boolean) => Promise<void>;
   onFetchLyrics?: (songId: string) => Promise<LyricsFetchResult>;
   onSaveChordToCollection: (voicing: ChordVoicing) => Promise<void>;
   onGoToLibrary: () => void;
@@ -112,8 +120,20 @@ export function SongStudioView({
   const [editMode, setEditMode] = useState(false);
   const [draftChordPro, setDraftChordPro] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
+  const [analyzingMode, setAnalyzingMode] = useState<'fast' | 'demucs'>('fast');
+  const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgressEvent | null>(null);
+  const [analysisElapsedSec, setAnalysisElapsedSec] = useState(0);
   const [fetchingLyrics, setFetchingLyrics] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [lyricsModalOpen, setLyricsModalOpen] = useState(false);
+  const [lyricsModalTab, setLyricsModalTab] = useState<'search' | 'manual'>('search');
+  const [lyricsTrackQuery, setLyricsTrackQuery] = useState('');
+  const [lyricsArtistQuery, setLyricsArtistQuery] = useState('');
+  const [lyricsSearching, setLyricsSearching] = useState(false);
+  const [lyricsCandidates, setLyricsCandidates] = useState<LyricsCandidate[]>([]);
+  const [lyricsSearchError, setLyricsSearchError] = useState<string | null>(null);
+  const [manualLrcText, setManualLrcText] = useState('');
   const [lyricOffsetMs, setLyricOffsetMs] = useState(song?.meta.lyricOffsetMs ?? 0);
   const [viewLayout, setViewLayout] = useState<'sheet' | 'timeline'>(
     song?.meta.syncedLrc || (song?.timeline.length ?? 0) === 0 ? 'sheet' : 'timeline',
@@ -139,6 +159,35 @@ export function SongStudioView({
   const [loopB, setLoopB] = useState<number | null>(null);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void kordoraApi
+      .listenAnalysisProgress((evt) => {
+        if (!active || evt.songId !== songId) return;
+        setAnalysisProgress(evt);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [songId]);
+
+  useEffect(() => {
+    if (!analyzing) {
+      setAnalysisElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const id = window.setInterval(() => {
+      setAnalysisElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [analyzing]);
 
   useEffect(() => {
     if (!song) return;
@@ -343,6 +392,94 @@ export function SongStudioView({
     setQuickEditChord(shownNext);
   };
 
+  const applyLyricsToSong = async (
+    syncedLrc: string | null,
+    plainLyrics: string | null,
+  ) => {
+    if (!song) return;
+    if (syncedLrc && syncedLrc.trim()) {
+      const parsedLrc = parseLrc(syncedLrc);
+      if (parsedLrc.length > 0) {
+        const pairedSections =
+          song.timeline.length > 0
+            ? pairLyricsWithTimeline(parsedLrc, song.timeline, lyricOffsetMs)
+            : parsedLrc.map((l) => ({
+                name: 'Lyrics',
+                instrumental: false,
+                lines: [{ start: l.time, tokens: [{ lyric: l.text }] }],
+              }));
+        await onSaveSongEdit(songId, {
+          ...song,
+          meta: {
+            ...song.meta,
+            syncedLrc,
+            lyricOffsetMs,
+          },
+          sections: pairedSections,
+        });
+        setViewLayout('sheet');
+        return;
+      }
+    }
+    const textSource = plainLyrics ?? syncedLrc ?? '';
+    if (textSource.trim()) {
+      const plainSections = [
+        {
+          name: 'Lyrics',
+          instrumental: false,
+          lines: textSource
+            .split('\n')
+            .filter((l) => l.trim().length > 0)
+            .map((l) => ({ tokens: [{ lyric: l }] })),
+        },
+      ];
+      await onSaveSongEdit(songId, {
+        ...song,
+        meta: { ...song.meta, syncedLrc: undefined },
+        sections: plainSections,
+      });
+      setViewLayout('sheet');
+    }
+  };
+
+  const handleSearchLyricsCandidates = async (
+    customTrack?: string,
+    customArtist?: string,
+  ) => {
+    const track = (customTrack ?? lyricsTrackQuery).trim();
+    const artist = (customArtist ?? lyricsArtistQuery).trim();
+    setLyricsSearchError(null);
+    setLyricsSearching(true);
+    try {
+      const results = await kordoraApi.searchSongLyrics(songId, track, artist);
+      setLyricsCandidates(results);
+      if (results.length === 0) {
+        setLyricsSearchError(
+          'Tidak ada kandidat ditemukan. Coba ubah judul/artis (mis. Kanji atau Romaji) atau tempel LRC manual.',
+        );
+      }
+    } catch (err) {
+      setLyricsSearchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLyricsSearching(false);
+    }
+  };
+
+  const openLyricsPickerModal = () => {
+    const initialTitle = song?.meta.title ?? '';
+    const initialArtist =
+      song?.meta.artist && song.meta.artist !== 'YouTube' ? song.meta.artist : '';
+    setLyricsTrackQuery(initialTitle);
+    setLyricsArtistQuery(initialArtist);
+    setManualLrcText(song?.meta.syncedLrc ?? '');
+    setLyricsSearchError(null);
+    setLyricsModalTab('search');
+    setLyricsModalOpen(true);
+    if (initialTitle || initialArtist) {
+      void handleSearchLyricsCandidates(initialTitle, initialArtist);
+    }
+  };
+
   const handleApplyTimelineQuickEdit = async () => {
     if (selectedTimelineIdx === null || !quickEditChord.trim()) return;
     const soundingReplacement = transposeChordSymbol(quickEditChord.trim(), -netShift);
@@ -373,27 +510,73 @@ export function SongStudioView({
     syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
   };
 
+  const handleShiftTimelineSegment = async (deltaSec: number) => {
+    if (selectedTimelineIdx === null) return;
+    const res = shiftTimelineChordStart(song.timeline, selectedTimelineIdx, deltaSec);
+    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
+  };
+
+  const buildDisplayedExportSong = (): KordoraSong => ({
+    ...displayedSong,
+    meta: {
+      ...displayedSong.meta,
+      capo,
+    },
+  });
+
   const handleSaveEditor = async () => {
     const parsed = parseChordProToSong(draftChordPro, {
       source: song.meta.source,
       sourceUrl: song.meta.sourceUrl,
       audioPath: song.meta.audioPath,
       audioHash: song.meta.audioHash,
+      syncedLrc: song.meta.syncedLrc,
+      lyricOffsetMs: song.meta.lyricOffsetMs,
     });
-    parsed.timeline = song.timeline;
-    await onSaveSongEdit(songId, parsed);
+    const soundingSong = transposeSong(parsed, -netShift);
+    soundingSong.meta.capo = capo;
+    soundingSong.timeline = song.timeline;
+    await onSaveSongEdit(songId, soundingSong);
     setEditMode(false);
   };
 
-  const handleExportChordPro = () => {
-    const text = songToChordPro(displayedSong);
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${displayedSong.meta.title.toLowerCase().replace(/\s+/g, '-')}.cho`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportChordPro = async () => {
+    setAnalyzeError(null);
+    setExportNotice(null);
+    const text = songToChordPro(buildDisplayedExportSong(), { tuning, easyMode });
+    const safeTitle = displayedSong.meta.title
+      .replace(/[\\/:*?"<>|「」『』【】]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .toLowerCase() || 'kordora-song';
+    const filename = `${safeTitle}.cho`;
+
+    try {
+      const savedPath = await kordoraApi.exportChordProFile(filename, text);
+      if (savedPath) {
+        setExportNotice(`Berhasil diekspor ke: ${savedPath}`);
+        return;
+      }
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setExportNotice(`Mengunduh ${filename}...`);
+    } catch (err) {
+      setAnalyzeError(
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : String(err),
+      );
+    }
   };
 
   const renderInlineDiagram = (symbol: string) => {
@@ -502,95 +685,126 @@ export function SongStudioView({
 
         <div className={styles.controlGroup}>
           {song.meta.audioPath && onAnalyzeAudio && (
-            <button
-              type="button"
-              className={`${styles.toggleBtn} ${analyzing ? styles.toggleBtnActive : ''}`}
-              disabled={analyzing}
-              onClick={async () => {
-                setAnalyzeError(null);
-                setAnalyzing(true);
-                try {
-                  await onAnalyzeAudio(songId);
-                } catch (err) {
-                  setAnalyzeError(
-                    err instanceof Error ? err.message : String(err),
-                  );
-                } finally {
-                  setAnalyzing(false);
-                }
-              }}
-            >
-              <Sparkles size={14} />
-              {analyzing ? 'Menganalisis...' : 'Deteksi Chord AI'}
-            </button>
+            <>
+              <button
+                type="button"
+                className={`${styles.toggleBtn} ${analyzing && analyzingMode === 'fast' ? styles.toggleBtnActive : ''}`}
+                disabled={analyzing}
+                title="Deteksi chord cepat langsung dari audio (mode standar)"
+                onClick={async () => {
+                  setAnalyzeError(null);
+                  setAnalyzingMode('fast');
+                  setAnalysisProgress({
+                    songId,
+                    stage: 'start',
+                    percent: 5,
+                    message: 'Memulai deteksi chord cepat...',
+                  });
+                  setAnalyzing(true);
+                  try {
+                    await onAnalyzeAudio(songId, false);
+                  } catch (err) {
+                    setAnalyzeError(
+                      err instanceof Error ? err.message : String(err),
+                    );
+                  } finally {
+                    setAnalyzing(false);
+                    setAnalysisProgress(null);
+                  }
+                }}
+              >
+                <AudioWaveform size={14} />
+                {analyzing && analyzingMode === 'fast'
+                  ? `Mendeteksi (${analysisProgress?.percent ?? 0}%)`
+                  : 'Deteksi Chord'}
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.toggleBtn} ${analyzing && analyzingMode === 'demucs' ? styles.toggleBtnActive : ''}`}
+                disabled={analyzing}
+                title="Pisahkan vokal & drum dengan htdemucs sebelum deteksi chord (lebih lambat di CPU)"
+                onClick={async () => {
+                  setAnalyzeError(null);
+                  setAnalyzingMode('demucs');
+                  setAnalysisProgress({
+                    songId,
+                    stage: 'start',
+                    percent: 5,
+                    message: 'Menyiapkan pemisahan stem Demucs...',
+                  });
+                  setAnalyzing(true);
+                  try {
+                    await onAnalyzeAudio(songId, true);
+                  } catch (err) {
+                    setAnalyzeError(
+                      err instanceof Error ? err.message : String(err),
+                    );
+                  } finally {
+                    setAnalyzing(false);
+                    setAnalysisProgress(null);
+                  }
+                }}
+              >
+                <Layers size={14} />
+                {analyzing && analyzingMode === 'demucs'
+                  ? `Demucs (${analysisProgress?.percent ?? 0}%)`
+                  : 'Demucs'}
+              </button>
+            </>
           )}
 
           {onFetchLyrics && (
-            <button
-              type="button"
-              className={`${styles.toggleBtn} ${fetchingLyrics ? styles.toggleBtnActive : ''}`}
-              disabled={fetchingLyrics}
-              onClick={async () => {
-                setAnalyzeError(null);
-                setFetchingLyrics(true);
-                try {
-                  const res = await onFetchLyrics(songId);
-                  if (res.syncedLrc) {
-                    const parsedLrc = parseLrc(res.syncedLrc);
-                    const pairedSections =
-                      song.timeline.length > 0
-                        ? pairLyricsWithTimeline(parsedLrc, song.timeline, lyricOffsetMs)
-                        : parsedLrc.map((l) => ({
-                            name: 'Lyrics',
-                            instrumental: false,
-                            lines: [{ start: l.time, tokens: [{ lyric: l.text }] }],
-                          }));
-                    await onSaveSongEdit(songId, {
-                      ...song,
-                      meta: {
-                        ...song.meta,
-                        syncedLrc: res.syncedLrc,
-                        lyricOffsetMs,
-                      },
-                      sections: pairedSections,
-                    });
-                    setViewLayout('sheet');
-                  } else if (res.plainLyrics) {
-                    const plainSections = [
-                      {
-                        name: 'Lyrics',
-                        instrumental: false,
-                        lines: res.plainLyrics
-                          .split('\n')
-                          .filter((l) => l.trim().length > 0)
-                          .map((l) => ({ tokens: [{ lyric: l }] })),
-                      },
-                    ];
-                    await onSaveSongEdit(songId, { ...song, sections: plainSections });
-                    setViewLayout('sheet');
+            <>
+              <button
+                type="button"
+                className={`${styles.toggleBtn} ${fetchingLyrics ? styles.toggleBtnActive : ''}`}
+                disabled={fetchingLyrics}
+                onClick={async () => {
+                  setAnalyzeError(null);
+                  setFetchingLyrics(true);
+                  try {
+                    const res = await onFetchLyrics(songId);
+                    await applyLyricsToSong(res.syncedLrc, res.plainLyrics);
+                  } catch (err) {
+                    setAnalyzeError(
+                      err instanceof Error
+                        ? err.message
+                        : typeof err === 'object' && err !== null && 'message' in err
+                          ? String((err as { message: unknown }).message)
+                          : String(err),
+                    );
+                  } finally {
+                    setFetchingLyrics(false);
                   }
-                } catch (err) {
-                  setAnalyzeError(
-                    err instanceof Error
-                      ? err.message
-                      : typeof err === 'object' && err !== null && 'message' in err
-                        ? String((err as { message: unknown }).message)
-                        : String(err),
-                  );
-                } finally {
-                  setFetchingLyrics(false);
-                }
-              }}
-            >
-              <Languages size={14} />
-              {fetchingLyrics ? 'Mencari Lirik...' : 'Cari Lirik'}
-            </button>
+                }}
+              >
+                <Languages size={14} />
+                {fetchingLyrics ? 'Mencari Lirik...' : 'Cari Lirik'}
+              </button>
+              <button
+                type="button"
+                className={styles.toggleBtn}
+                onClick={openLyricsPickerModal}
+                title="Pilih kandidat lirik LRCLIB, cari dengan kata kunci manual, atau tempel LRC"
+              >
+                <Search size={14} />
+                Pilih / Manual
+              </button>
+            </>
           )}
 
           <button
             type="button"
             className={`${styles.toggleBtn} ${editMode ? styles.toggleBtnActive : ''}`}
-            onClick={() => setEditMode((v) => !v)}
+            onClick={() => {
+              if (!editMode) {
+                setDraftChordPro(
+                  songToChordPro(buildDisplayedExportSong(), { tuning, easyMode }),
+                );
+              }
+              setEditMode((v) => !v);
+            }}
           >
             <Edit3 size={14} />
             {editMode ? 'Preview Sheet' : 'Edit ChordPro'}
@@ -679,6 +893,52 @@ export function SongStudioView({
                 </div>
               )}
             </section>
+          )}
+
+          {analyzing && (
+            <div
+              role="status"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                padding: '10px 12px',
+                borderRadius: 'var(--r-md)',
+                border: '1px solid var(--c-border)',
+                background: 'var(--c-surface)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span>{analysisProgress?.message || 'Menganalisis audio...'}</span>
+                <span className="mono" style={{ color: 'var(--c-muted)' }}>
+                  {analysisProgress?.percent ?? 0}% · {analysisElapsedSec}s
+                </span>
+              </div>
+              <div
+                style={{
+                  height: 4,
+                  width: '100%',
+                  borderRadius: 999,
+                  background: 'var(--c-border)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    height: '100%',
+                    width: `${analysisProgress?.percent ?? 5}%`,
+                    background: 'var(--c-accent)',
+                    transition: 'width 200ms ease',
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {exportNotice && (
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--c-accent)' }}>
+              {exportNotice}
+            </p>
           )}
 
           {analyzeError && (
@@ -1036,6 +1296,40 @@ export function SongStudioView({
                   <Trash2 size={12} /> Hapus
                 </button>
               </div>
+              <div className={styles.popoverActionRow}>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact}`}
+                  onClick={() => handleShiftTimelineSegment(-0.5)}
+                  title="Geser posisi chord 0.5 detik lebih awal"
+                >
+                  ← -0.5s
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact}`}
+                  onClick={() => handleShiftTimelineSegment(-0.2)}
+                  title="Geser posisi chord 0.2 detik lebih awal"
+                >
+                  ← -0.2s
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact}`}
+                  onClick={() => handleShiftTimelineSegment(0.2)}
+                  title="Geser posisi chord 0.2 detik lebih lambat"
+                >
+                  +0.2s →
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact}`}
+                  onClick={() => handleShiftTimelineSegment(0.5)}
+                  title="Geser posisi chord 0.5 detik lebih lambat"
+                >
+                  +0.5s →
+                </button>
+              </div>
             </div>
           )}
 
@@ -1070,6 +1364,194 @@ export function SongStudioView({
             >
               <BookmarkPlus size={14} />
             </button>
+          </div>
+        </div>
+      )}
+
+      {lyricsModalOpen && (
+        <div
+          className={styles.modalBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pilih atau cari lirik lagu"
+        >
+          <div className={styles.modalCard}>
+            <div className={styles.modalHeader}>
+              <strong style={{ fontSize: 15 }}>Pilih / Cari Lirik Lagu</strong>
+              <button
+                type="button"
+                className={styles.stepBtn}
+                onClick={() => setLyricsModalOpen(false)}
+                aria-label="Tutup pencarian lirik"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className={styles.modalBody}>
+              <div className={styles.controlGroup}>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${lyricsModalTab === 'search' ? styles.toggleBtnActive : ''}`}
+                  onClick={() => setLyricsModalTab('search')}
+                >
+                  <Search size={13} /> Cari Multi-Sumber
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${lyricsModalTab === 'manual' ? styles.toggleBtnActive : ''}`}
+                  onClick={() => setLyricsModalTab('manual')}
+                >
+                  <Edit3 size={13} /> Tempel LRC / Teks Manual
+                </button>
+              </div>
+
+              {lyricsModalTab === 'search' ? (
+                <>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleSearchLyricsCandidates();
+                    }}
+                    style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+                  >
+                    <input
+                      type="text"
+                      value={lyricsTrackQuery}
+                      onChange={(e) => setLyricsTrackQuery(e.target.value)}
+                      placeholder="Judul lagu (mis. 旅人 / Tabibito)"
+                      aria-label="Judul lagu"
+                      style={{
+                        flex: '1 1 200px',
+                        height: 34,
+                        padding: '0 10px',
+                        borderRadius: 'var(--r-sm)',
+                        border: '1px solid var(--c-border)',
+                        background: 'var(--c-canvas)',
+                        fontSize: 13,
+                      }}
+                    />
+                    <input
+                      type="text"
+                      value={lyricsArtistQuery}
+                      onChange={(e) => setLyricsArtistQuery(e.target.value)}
+                      placeholder="Artis (mis. 高橋優 / Yu Takahashi)"
+                      aria-label="Nama artis"
+                      style={{
+                        flex: '1 1 180px',
+                        height: 34,
+                        padding: '0 10px',
+                        borderRadius: 'var(--r-sm)',
+                        border: '1px solid var(--c-border)',
+                        background: 'var(--c-canvas)',
+                        fontSize: 13,
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}
+                      disabled={lyricsSearching}
+                    >
+                      {lyricsSearching ? 'Mencari...' : 'Cari'}
+                    </button>
+                  </form>
+
+                  {lyricsSearchError && (
+                    <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+                      {lyricsSearchError}
+                    </p>
+                  )}
+
+                  <div className={styles.candidateList}>
+                    {lyricsCandidates.map((cand, idx) => {
+                      const previewSource = cand.syncedLrc ?? cand.plainLyrics ?? '';
+                      const firstLine = previewSource
+                        .split('\n')
+                        .map((l) => l.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '').trim())
+                        .find((l) => l.length > 0);
+                      return (
+                        <div key={`${cand.trackName}-${cand.artistName}-${idx}`} className={styles.candidateCard}>
+                          <div className={styles.candidateTop}>
+                            <div style={{ minWidth: 0 }}>
+                              <strong style={{ fontSize: 13 }}>
+                                {cand.trackName ?? 'Tanpa Judul'}
+                              </strong>
+                              <span style={{ fontSize: 12, color: 'var(--c-muted)', marginLeft: 8 }}>
+                                {cand.artistName ?? 'Artis tidak diketahui'}
+                                {cand.duration ? ` · ${formatTimeSec(cand.duration)}` : ''}
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                              <span className="mono" style={{ fontSize: 10, color: 'var(--c-accent)', textTransform: 'uppercase' }}>
+                                {cand.source === 'qq_music' ? 'QQ Music' : cand.source === 'netease' ? 'NetEase' : 'LRCLIB'}
+                              </span>
+                              <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
+                                {cand.syncedLrc ? 'Synced LRC' : 'Plain'}
+                              </span>
+                              <button
+                                type="button"
+                                className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}
+                                style={{ height: 28, fontSize: 12 }}
+                                onClick={async () => {
+                                  await applyLyricsToSong(cand.syncedLrc, cand.plainLyrics);
+                                  setLyricsModalOpen(false);
+                                }}
+                              >
+                                Pakai
+                              </button>
+                            </div>
+                          </div>
+                          {firstLine && (
+                            <div className={styles.candidatePreview}>{firstLine}</div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <textarea
+                    value={manualLrcText}
+                    onChange={(e) => setManualLrcText(e.target.value)}
+                    placeholder="[00:21.77] Baris lirik pertama..."
+                    rows={10}
+                    style={{
+                      width: '100%',
+                      padding: 10,
+                      borderRadius: 'var(--r-sm)',
+                      border: '1px solid var(--c-border)',
+                      background: 'var(--c-canvas)',
+                      fontFamily: 'var(--f-mono)',
+                      fontSize: 12,
+                      resize: 'vertical',
+                    }}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button
+                      type="button"
+                      className={styles.toggleBtn}
+                      onClick={() => setLyricsModalOpen(false)}
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}
+                      onClick={async () => {
+                        const hasLrcTags = /\[\d{1,2}:\d{2}/.test(manualLrcText);
+                        await applyLyricsToSong(
+                          hasLrcTags ? manualLrcText : null,
+                          hasLrcTags ? null : manualLrcText,
+                        );
+                        setLyricsModalOpen(false);
+                      }}
+                    >
+                      Terapkan Lirik
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

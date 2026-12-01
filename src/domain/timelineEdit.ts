@@ -99,3 +99,35 @@ export function insertTimelineChordAfter(
   ];
   return { timeline: updated, nextSelectedIdx: idx + 1 };
 }
+
+export function shiftTimelineChordStart(
+  timeline: readonly TimelineChordEvent[],
+  idx: number,
+  deltaSec: number,
+): TimelineEditResult {
+  if (idx < 0 || idx >= timeline.length || deltaSec === 0) {
+    return { timeline: [...timeline], nextSelectedIdx: idx };
+  }
+  const evt = timeline[idx];
+  const minStart = idx > 0 ? Number((timeline[idx - 1].start + 0.15).toFixed(2)) : 0;
+  const maxStart = Number((evt.end - 0.15).toFixed(2));
+  const nextStart = Math.max(
+    minStart,
+    Math.min(maxStart, Number((evt.start + deltaSec).toFixed(2))),
+  );
+  if (nextStart === evt.start) {
+    return { timeline: [...timeline], nextSelectedIdx: idx };
+  }
+
+  const updated = timeline.map((item, i) => {
+    if (i === idx) {
+      return { ...item, start: nextStart, isUserEdited: true };
+    }
+    if (i === idx - 1 && (Math.abs(item.end - evt.start) < 0.08 || item.end > nextStart)) {
+      return { ...item, end: nextStart };
+    }
+    return item;
+  });
+
+  return { timeline: updated, nextSelectedIdx: idx };
+}

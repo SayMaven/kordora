@@ -73,6 +73,8 @@ describe('Unified Song Format & ChordPro Parser', () => {
     const exported = songToChordPro(transposed);
     expect(exported).toContain('{title: Malam Akustik}');
     expect(exported).toContain('{key: A}');
+    expect(exported).toContain('{define: A base-fret 1 frets');
+    expect(exported).toContain('{define: E/G# base-fret');
     expect(exported).toContain('[A]Senja turun [E/G#]di ruang sunyi');
   });
 });

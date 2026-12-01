@@ -1,10 +1,16 @@
-import { transposeChordSymbol } from './musicEngine';
+import { TUNING_PRESETS } from './constants';
+import {
+  buildChord,
+  simplifyChordSymbol,
+  transposeChordSymbol,
+} from './musicEngine';
 import type {
   KordoraSong,
   KordoraSongMeta,
   SongLineToken,
   SongSection,
   SongSectionLine,
+  TuningPreset,
 } from './types';
 
 function parseLineTokens(rawLine: string): SongLineToken[] {
@@ -182,7 +188,29 @@ export function transposeSong(song: KordoraSong, semitones: number): KordoraSong
   };
 }
 
-export function songToChordPro(song: KordoraSong): string {
+function formatChordProDefine(chord: string, tuning: TuningPreset): string | null {
+  const voicing = buildChord(chord, tuning);
+  if (!voicing) return null;
+  const numericFrets = voicing.frets.filter((f): f is number => typeof f === 'number' && f > 0);
+  const maxFret = numericFrets.length > 0 ? Math.max(...numericFrets) : 0;
+  const minFret = numericFrets.length > 0 ? Math.min(...numericFrets) : 1;
+  const baseFret = maxFret > 4 && minFret > 1 ? minFret : 1;
+  const fretTokens = voicing.frets.map((f) => {
+    if (f === 'x') return 'x';
+    if (f === 0) return '0';
+    return String(f - baseFret + 1);
+  });
+  return `{define: ${chord} base-fret ${baseFret} frets ${fretTokens.join(' ')}}`;
+}
+
+export function songToChordPro(
+  song: KordoraSong,
+  options?: { tuning?: TuningPreset; easyMode?: boolean },
+): string {
+  const tuning = options?.tuning ?? TUNING_PRESETS.standard;
+  const easyMode = options?.easyMode ?? false;
+  const fmtChord = (c: string) => (easyMode ? simplifyChordSymbol(c) : c);
+
   const header = [
     `{title: ${song.meta.title}}`,
     song.meta.artist ? `{artist: ${song.meta.artist}}` : '',
@@ -191,16 +219,29 @@ export function songToChordPro(song: KordoraSong): string {
     song.meta.capo > 0 ? `{capo: ${song.meta.capo}}` : '',
   ].filter(Boolean);
 
+  const uniqueChords = Array.from(
+    new Set(collectSongChords(song).map(fmtChord)),
+  );
+  const defines = uniqueChords
+    .map((ch) => formatChordProDefine(ch, tuning))
+    .filter((d): d is string => d !== null);
+
   const body = song.sections.map((sec) => {
     const lines = sec.lines.map((line) =>
       line.tokens
-        .map((tok) => (tok.chord ? `[${tok.chord}]${tok.lyric}` : tok.lyric))
+        .map((tok) => (tok.chord ? `[${fmtChord(tok.chord)}]${tok.lyric}` : tok.lyric))
         .join(''),
     );
     return `{comment: ${sec.name}}\n${lines.join('\n')}`;
   });
 
-  return `${header.join('\n')}\n\n${body.join('\n\n')}`.trim();
+  const sectionsOut = [header.join('\n')];
+  if (defines.length > 0) {
+    sectionsOut.push(defines.join('\n'));
+  }
+  sectionsOut.push(...body);
+
+  return sectionsOut.join('\n\n').trim();
 }
 
 export function collectSongChords(song: KordoraSong): string[] {

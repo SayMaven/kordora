@@ -360,7 +360,13 @@ pub fn import_youtube_song(
 
     emit_progress(app, "analyzing", 78, "Menganalisis BPM, Key & Chord...");
     let app_data_dir = media_root.parent().unwrap_or(media_root);
-    let final_record = match crate::analyzer::analyze_and_update_song(db, app_data_dir, &song_id) {
+    let final_record = match crate::analyzer::analyze_and_update_song(
+        app,
+        db,
+        app_data_dir,
+        &song_id,
+        false,
+    ) {
         Ok(analyzed) => analyzed,
         Err(_) => saved,
     };

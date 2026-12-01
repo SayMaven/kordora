@@ -78,4 +78,17 @@ describe('LRC Parser & Chord-Timeline Pairing', () => {
     expect(outro.name).toBe('Outro');
     expect(outro.lines[0].tokens.map((t) => t.chord)).toEqual(['E', 'F#', 'B']);
   });
+
+  it('filters NetEase and QQ Music credit/banner lines from parsed LRC', () => {
+    const raw = `[00:00.00] 旅人 - 高桥优 (たかはし ゆう)
+[00:01.00] 作詞：高橋優
+[00:02.00] 作曲 : 高橋優
+[00:10.00] 歌と演奏：高橋優
+[00:19.00] 映画「東京難民」主題歌
+[00:26.77] 涙したあの人に 何を言えばよかったろう`;
+    const parsed = parseLrc(raw);
+    expect(parsed).toEqual([
+      { time: 26.77, text: '涙したあの人に 何を言えばよかったろう' },
+    ]);
+  });
 });

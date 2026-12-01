@@ -287,6 +287,8 @@ function scoreVoicing(
   tuning: TuningPreset,
   targetBassPc: PitchClass,
   reqPcs: Set<PitchClass>,
+  chordRoot?: PitchClass,
+  baseChordPcs?: Set<PitchClass>,
 ): { score: number; pos: number; midiNotes: number[] } | null {
   let first = -1;
   let last = -1;
@@ -331,8 +333,19 @@ function scoreVoicing(
   }
 
   const bassPc = mod12(midiNotes[0]);
+  const topPc = mod12(midiNotes[midiNotes.length - 1]);
   let score = 0;
   if (bassPc !== targetBassPc) score += 6;
+  // For non-triad slash bass notes (e.g. G/F#, G/F), avoid doubling the bass on the top string
+  if (
+    chordRoot !== undefined &&
+    baseChordPcs !== undefined &&
+    targetBassPc !== chordRoot &&
+    !baseChordPcs.has(targetBassPc)
+  ) {
+    if (topPc === targetBassPc) score += 2.2;
+    if (topPc === chordRoot) score -= 0.7;
+  }
   score += (tuning.midi.length - soundedCount) * 1.4;
   if (maxFret > 0) {
     score += minFret * 0.25 + (maxFret - minFret) * 0.45;
@@ -359,6 +372,7 @@ export function findVoicings(
   const maxResults = options?.maxResults ?? 12;
   const fullPcs = chordPitchClasses(root, qualKey);
   const reqPcs = requiredPitchClasses(root, qualKey);
+  const baseChordPcs = new Set(fullPcs);
   if (options?.bass !== undefined) {
     fullPcs.add(mod12(options.bass));
     reqPcs.add(mod12(options.bass));
@@ -375,7 +389,7 @@ export function findVoicings(
   ) => {
     const key = frets.join(',');
     if (seen.has(key)) return;
-    const evaluated = scoreVoicing(frets, tuning, targetBass, reqPcs);
+    const evaluated = scoreVoicing(frets, tuning, targetBass, reqPcs, root, baseChordPcs);
     if (!evaluated) return;
     seen.add(key);
     results.push({

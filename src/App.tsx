@@ -183,11 +183,13 @@ export function App() {
     showToast(`Audio "${record.title}" siap (${record.defaultKey}, ${Math.round(record.defaultBpm)} BPM)`);
   };
 
-  const handleAnalyzeSong = async (songId: string) => {
-    const updated = await kordoraApi.analyzeSongAudio(songId);
+  const handleAnalyzeSong = async (songId: string, useDemucs = false) => {
+    const updated = await kordoraApi.analyzeSongAudio(songId, useDemucs);
     setActiveSong(JSON.parse(updated.songJson) as KordoraSong);
     setSongs(await kordoraApi.searchSongs(searchQuery));
-    showToast(`Analisis selesai: Key ${updated.defaultKey}, ${Math.round(updated.defaultBpm)} BPM`);
+    showToast(
+      `Analisis ${useDemucs ? 'Demucs ' : ''}selesai: Key ${updated.defaultKey}, ${Math.round(updated.defaultBpm)} BPM`,
+    );
   };
 
   const handleFetchLyrics = async (songId: string) => {

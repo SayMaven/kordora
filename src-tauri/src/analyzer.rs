@@ -1,7 +1,9 @@
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
 
 use crate::db::Database;
 use crate::error::{KordoraError, KordoraResult};
@@ -28,6 +30,8 @@ pub struct AnalyzedTimelineEvent {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioAnalysisResult {
+    #[serde(default)]
+    pub demucs_used: bool,
     pub duration_sec: f64,
     pub bpm: f64,
     pub key: String,
@@ -63,7 +67,22 @@ fn resolve_python_executable(app_data_dir: &Path) -> PathBuf {
     })
 }
 
-pub fn run_python_analyzer(app_data_dir: &Path, audio_path: &Path) -> KordoraResult<AudioAnalysisResult> {
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisProgressEvent {
+    pub song_id: String,
+    pub stage: String,
+    pub percent: u8,
+    pub message: String,
+}
+
+pub fn run_python_analyzer(
+    app: &AppHandle,
+    app_data_dir: &Path,
+    song_id: &str,
+    audio_path: &Path,
+    use_demucs: bool,
+) -> KordoraResult<AudioAnalysisResult> {
     if !audio_path.exists() {
         return Err(KordoraError::NotFound(format!(
             "File audio tidak ditemukan: {}",
@@ -77,25 +96,77 @@ pub fn run_python_analyzer(app_data_dir: &Path, audio_path: &Path) -> KordoraRes
     std::fs::write(&script_path, ANALYZE_SCRIPT)?;
 
     let python_exe = resolve_python_executable(app_data_dir);
-    let output = new_command(&python_exe.to_string_lossy())
+    let mode_flag = if use_demucs { "--demucs" } else { "--no-demucs" };
+    let mut child = new_command(&python_exe.to_string_lossy())
         .arg(&script_path)
         .arg(audio_path)
+        .arg(mode_flag)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
+        .spawn()
         .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan Python analyzer: {e}")))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr_handle = child.stderr.take().map(|stderr| {
+        let app_clone = app.clone();
+        let sid = song_id.to_string();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            let mut rest = String::new();
+            for line in reader.lines().map_while(Result::ok) {
+                if let Some(json_str) = line.strip_prefix("PROGRESS:") {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str) {
+                        let stage = v
+                            .get("stage")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("analyzing")
+                            .to_string();
+                        let percent = v.get("percent").and_then(|x| x.as_u64()).unwrap_or(0) as u8;
+                        let message = v
+                            .get("message")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let _ = app_clone.emit(
+                            "analysis-progress",
+                            AnalysisProgressEvent {
+                                song_id: sid.clone(),
+                                stage,
+                                percent,
+                                message,
+                            },
+                        );
+                    }
+                } else {
+                    rest.push_str(&line);
+                    rest.push('\n');
+                }
+            }
+            rest
+        })
+    });
+
+    let mut stdout_buf = Vec::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        stdout.read_to_end(&mut stdout_buf)?;
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menunggu Python analyzer: {e}")))?;
+    let stderr_text = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        let stdout_text = String::from_utf8_lossy(&stdout_buf);
         return Err(KordoraError::InvalidInput(format!(
             "Analisis audio gagal: {} {}",
-            stdout.trim(),
-            stderr.trim()
+            stdout_text.trim(),
+            stderr_text.trim()
         )));
     }
 
-    let result: AudioAnalysisResult = serde_json::from_slice(&output.stdout)?;
+    let result: AudioAnalysisResult = serde_json::from_slice(&stdout_buf)?;
     Ok(result)
 }
 
@@ -127,9 +198,11 @@ pub fn build_sections_from_timeline(timeline: &[AnalyzedTimelineEvent]) -> serde
 }
 
 pub fn analyze_and_update_song(
+    app: &AppHandle,
     db: &Database,
     app_data_dir: &Path,
     song_id: &str,
+    use_demucs: bool,
 ) -> KordoraResult<SongRecord> {
     let existing = db.get_song(song_id)?;
     if existing.audio_path.trim().is_empty() {
@@ -138,7 +211,13 @@ pub fn analyze_and_update_song(
         ));
     }
 
-    let analysis = run_python_analyzer(app_data_dir, Path::new(&existing.audio_path))?;
+    let analysis = run_python_analyzer(
+        app,
+        app_data_dir,
+        song_id,
+        Path::new(&existing.audio_path),
+        use_demucs,
+    )?;
 
     let mut song_json: serde_json::Value = serde_json::from_str(&existing.song_json)?;
     if let Some(meta) = song_json.get_mut("meta").and_then(|m| m.as_object_mut()) {
@@ -172,6 +251,15 @@ pub fn analyze_and_update_song(
     );
     song_json["sections"] = build_sections_from_timeline(&analysis.timeline);
 
+    let stems_dir = if analysis.demucs_used {
+        Path::new(&existing.audio_path)
+            .parent()
+            .map(|p| p.join("stems").to_string_lossy().to_string())
+            .unwrap_or(existing.stems_dir)
+    } else {
+        existing.stems_dir
+    };
+
     let duration_ms = (analysis.duration_sec * 1000.0).round() as i64;
     let saved = db.save_song(&SaveSongInput {
         id: existing.id,
@@ -190,7 +278,7 @@ pub fn analyze_and_update_song(
         source_url: existing.source_url,
         audio_path: existing.audio_path,
         audio_hash: existing.audio_hash,
-        stems_dir: existing.stems_dir,
+        stems_dir,
         analysis_status: "done".to_string(),
         last_analyzed_at: Some("now".to_string()),
         song_json: serde_json::to_string(&song_json)?,

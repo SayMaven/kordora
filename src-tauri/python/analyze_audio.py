@@ -17,6 +17,12 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 import numpy as np
 
+
+def emit_progress(stage: str, percent: int, message: str) -> None:
+    payload = json.dumps({"stage": stage, "percent": percent, "message": message})
+    sys.stderr.write(f"PROGRESS:{payload}\n")
+    sys.stderr.flush()
+
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
@@ -87,6 +93,104 @@ def decode_audio_pcm(audio_path: str, sr: int = 22050) -> np.ndarray:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"ffmpeg failed to decode audio: {err}")
     return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def decode_audio_stereo(audio_path: str, sr: int = 44100) -> np.ndarray:
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        audio_path,
+        "-ac",
+        "2",
+        "-ar",
+        str(sr),
+        "-f",
+        "s16le",
+        "-",
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if proc.returncode != 0 or not proc.stdout:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg failed to decode stereo audio: {err}")
+    pcm = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    n_frames = len(pcm) // 2
+    return pcm[: n_frames * 2].reshape(n_frames, 2).T
+
+
+def separate_harmonic_stem(
+    audio_path: str,
+    cache_dir: Path | None = None,
+    target_sr: int = 22050,
+) -> np.ndarray | None:
+    if cache_dir is not None:
+        cached_npy = cache_dir / f"harmonic_{target_sr}.npy"
+        if cached_npy.is_file():
+            try:
+                emit_progress("demucs", 65, "Memuat stem harmonik dari cache...")
+                return np.load(str(cached_npy)).astype(np.float32)
+            except Exception:
+                pass
+
+    try:
+        import julius
+        import torch
+        from demucs.apply import apply_model
+        from demucs.pretrained import get_model
+    except ImportError:
+        return None
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    emit_progress("demucs", 28, f"Memuat model htdemucs ({device.upper()})...")
+    model = get_model("htdemucs")
+    model.to(device)
+    model.eval()
+
+    model_sr = int(getattr(model, "samplerate", 44100))
+    stereo_np = decode_audio_stereo(audio_path, sr=model_sr)
+    wav = torch.from_numpy(stereo_np.copy())
+
+    ref = wav.mean(0)
+    wav_std = ref.std().clamp(min=1e-6)
+    wav_norm = (wav - ref.mean()) / wav_std
+
+    emit_progress(
+        "demucs",
+        38,
+        f"Memisahkan vokal & drum (htdemucs · {device.upper()})...",
+    )
+    with torch.no_grad():
+        sources = apply_model(
+            model,
+            wav_norm.unsqueeze(0),
+            device=device,
+            shifts=0,
+            split=True,
+            overlap=0.25,
+            progress=False,
+        )[0]
+    sources = sources * wav_std + ref.mean()
+
+    source_names = list(getattr(model, "sources", ["drums", "bass", "other", "vocals"]))
+    harmonic_stereo = torch.zeros_like(sources[0])
+    for stem_name in ("bass", "other"):
+        if stem_name in source_names:
+            idx = source_names.index(stem_name)
+            harmonic_stereo = harmonic_stereo + sources[idx]
+
+    harmonic_mono = harmonic_stereo.mean(dim=0).cpu()
+    if model_sr != target_sr:
+        harmonic_mono = julius.resample_frac(harmonic_mono, model_sr, target_sr)
+
+    result = harmonic_mono.numpy().astype(np.float32)
+    if cache_dir is not None:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            np.save(str(cache_dir / f"harmonic_{target_sr}.npy"), result)
+        except Exception:
+            pass
+    return result
 
 
 def compute_stft_features(samples: np.ndarray, sr: int = 22050, n_fft: int = 4096, hop: int = 1024):
@@ -198,6 +302,48 @@ def detect_key(global_chroma: np.ndarray) -> tuple[int, str, str]:
     return best_root, best_mode, key_label
 
 
+def refine_key_from_timeline(
+    global_chroma: np.ndarray,
+    timeline: list[dict],
+) -> tuple[int, str, str]:
+    vec = global_chroma / (np.linalg.norm(global_chroma) + 1e-8)
+    triad_dur: dict[str, float] = {}
+    for seg in timeline:
+        triad = _base_triad(seg.get("chord", ""))
+        if triad != "N.C.":
+            dur = max(0.0, float(seg["end"]) - float(seg["start"]))
+            triad_dur[triad] = triad_dur.get(triad, 0.0) + dur
+    total_dur = max(1e-6, sum(triad_dur.values()))
+    first_triad = _base_triad(timeline[0]["chord"]) if timeline else ""
+    last_triad = _base_triad(timeline[-1]["chord"]) if timeline else ""
+
+    best_score = -1e9
+    best_root = 0
+    best_mode = "major"
+    for root in range(12):
+        maj_name = NOTE_NAMES[root]
+        min_name = f"{NOTE_NAMES[root]}m"
+        maj_score = (
+            float(np.dot(vec, np.roll(MAJOR_PROFILE, root)))
+            + 0.45 * (triad_dur.get(maj_name, 0.0) / total_dur)
+            + (0.12 if first_triad == maj_name else 0.0)
+            + (0.10 if last_triad == maj_name else 0.0)
+        )
+        min_score = (
+            float(np.dot(vec, np.roll(MINOR_PROFILE, root)))
+            + 0.45 * (triad_dur.get(min_name, 0.0) / total_dur)
+            + (0.12 if first_triad == min_name else 0.0)
+            + (0.10 if last_triad == min_name else 0.0)
+        )
+        if maj_score > best_score:
+            best_score, best_root, best_mode = maj_score, root, "major"
+        if min_score > best_score:
+            best_score, best_root, best_mode = min_score, root, "minor"
+
+    key_label = NOTE_NAMES[best_root] if best_mode == "major" else f"{NOTE_NAMES[best_root]}m"
+    return best_root, best_mode, key_label
+
+
 def _base_triad(chord: str) -> str:
     if chord == "N.C.":
         return "N.C."
@@ -237,7 +383,7 @@ def postprocess_btc_timeline(timeline: list[dict], bpm: float) -> list[dict]:
         return timeline
 
     beat_dur = 60.0 / max(40.0, bpm)
-    min_dur = min(0.62, 0.88 * beat_dur)
+    min_dur = max(0.72, 1.15 * beat_dur)
 
     # 1. Drop leading N.C. silence if followed by real chords
     items = [dict(s) for s in timeline]
@@ -430,27 +576,47 @@ def run_dsp_fallback(
     return timeline
 
 
-def analyze(audio_path: str) -> dict:
-    samples = decode_audio_pcm(audio_path, sr=22050)
-    duration_sec = len(samples) / 22050.0
-    chroma, bass_chroma, flux = compute_stft_features(samples, sr=22050)
+def analyze(audio_path: str, use_demucs: bool = False) -> dict:
+    emit_progress("decode", 10, "Mendekode audio...")
+    mix_samples = decode_audio_pcm(audio_path, sr=22050)
+    duration_sec = len(mix_samples) / 22050.0
+    emit_progress("beat", 20, "Mendeteksi tempo & ketukan...")
+    _, _, flux = compute_stft_features(mix_samples, sr=22050)
     bpm = estimate_bpm(flux, sr=22050)
     phase_sec = estimate_beat_phase(flux, bpm, sr=22050)
+
+    harmonic_samples = None
+    demucs_used = False
+    if use_demucs:
+        cache_dir = Path(audio_path).parent / "stems"
+        harmonic_samples = separate_harmonic_stem(audio_path, cache_dir=cache_dir, target_sr=22050)
+        if harmonic_samples is not None and len(harmonic_samples) > 0:
+            demucs_used = True
+
+    analysis_samples = harmonic_samples if demucs_used else mix_samples
+    emit_progress("features", 70, "Menganalisis chroma & nada dasar...")
+    chroma, bass_chroma, _ = compute_stft_features(analysis_samples, sr=22050)
     _, key_mode, key_label = detect_key(np.sum(chroma, axis=0))
     key_root = NOTE_NAMES.index(key_label.rstrip("m"))
 
-    btc_timeline = run_btc_transformer(samples, bpm)
+    emit_progress("btc", 80, "Menjalankan deteksi chord BTC Transformer...")
+    btc_timeline = run_btc_transformer(analysis_samples, bpm)
     if btc_timeline is not None and len(btc_timeline) > 0:
-        engine = "btc-transformer"
+        engine = "demucs+btc-transformer" if demucs_used else "btc-transformer"
         timeline = btc_timeline
+        key_root, key_mode, key_label = refine_key_from_timeline(
+            np.sum(chroma, axis=0), timeline
+        )
     else:
-        engine = "dsp-fallback"
+        engine = "demucs+dsp-fallback" if demucs_used else "dsp-fallback"
         timeline = run_dsp_fallback(
             chroma, bass_chroma, duration_sec, bpm, phase_sec, key_root, key_mode
         )
 
+    emit_progress("done", 100, "Selesai.")
     return {
         "engine": engine,
+        "demucsUsed": demucs_used,
         "durationSec": round(duration_sec, 2),
         "bpm": bpm,
         "key": key_label,
@@ -461,11 +627,12 @@ def analyze(audio_path: str) -> dict:
 
 def main():
     if len(sys.argv) < 2:
-        print(json.dumps({"error": "Usage: analyze_audio.py <audio_path>"}))
+        print(json.dumps({"error": "Usage: analyze_audio.py <audio_path> [--demucs|--no-demucs]"}))
         sys.exit(1)
     audio_path = str(Path(sys.argv[1]))
+    use_demucs = "--demucs" in sys.argv[2:]
     try:
-        result = analyze(audio_path)
+        result = analyze(audio_path, use_demucs=use_demucs)
         print(json.dumps(result))
     except Exception as exc:
         print(json.dumps({"error": str(exc)}))

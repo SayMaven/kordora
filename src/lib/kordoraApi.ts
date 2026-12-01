@@ -111,12 +111,29 @@ export interface YoutubeProgressEvent {
   message: string;
 }
 
+export interface AnalysisProgressEvent {
+  songId: string;
+  stage: string;
+  percent: number;
+  message: string;
+}
+
 export interface LyricsFetchResult {
   source: string;
   syncedLrc: string | null;
   plainLyrics: string | null;
   matchedTitle: string | null;
   matchedArtist: string | null;
+}
+
+export interface LyricsCandidate {
+  source: string;
+  trackName: string | null;
+  artistName: string | null;
+  albumName: string | null;
+  duration: number | null;
+  syncedLrc: string | null;
+  plainLyrics: string | null;
 }
 
 export function resolveAudioSrc(audioPath?: string): string | null {
@@ -365,11 +382,22 @@ export const kordoraApi = {
     return false;
   },
 
-  async analyzeSongAudio(songId: string): Promise<SongRecord> {
+  async analyzeSongAudio(songId: string, useDemucs = false): Promise<SongRecord> {
     if (!isTauriRuntime()) {
       throw new Error('Analisis audio hanya tersedia di aplikasi desktop Tauri.');
     }
-    return invoke<SongRecord>('analyze_song_audio', { songId });
+    return invoke<SongRecord>('analyze_song_audio', { songId, useDemucs });
+  },
+
+  async listenAnalysisProgress(
+    handler: (evt: AnalysisProgressEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<AnalysisProgressEvent>('analysis-progress', (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
   },
 
   async fetchSongLyrics(songId: string): Promise<LyricsFetchResult> {
@@ -377,6 +405,28 @@ export const kordoraApi = {
       throw new Error('Pencarian lirik LRCLIB hanya tersedia di aplikasi desktop Tauri.');
     }
     return invoke<LyricsFetchResult>('fetch_song_lyrics', { songId });
+  },
+
+  async searchSongLyrics(
+    songId: string,
+    trackName: string,
+    artistName: string,
+  ): Promise<LyricsCandidate[]> {
+    if (!isTauriRuntime()) {
+      throw new Error('Pencarian lirik LRCLIB hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<LyricsCandidate[]>('search_song_lyrics', {
+      songId,
+      trackName,
+      artistName,
+    });
+  },
+
+  async exportChordProFile(filename: string, content: string): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke<string>('export_chordpro_file', { filename, content });
+    }
+    return null;
   },
 
   async listenYoutubeProgress(

@@ -7,7 +7,7 @@ use crate::models::{
     AddPracticeLogInput, AppInfo, AppSettingEntry, ChordCollectionItem, PracticeLogRecord,
     SaveChordCollectionInput, SaveSongInput, SetlistRecord, SongRecord, SongSummary,
 };
-use crate::lyrics::{self, LyricsFetchResult};
+use crate::lyrics::{self, LyricsCandidate, LyricsFetchResult};
 use crate::youtube::{self, MediaToolStatus, YoutubeImportState};
 
 #[tauri::command]
@@ -127,16 +127,27 @@ pub fn cancel_youtube_import(yt_state: State<'_, YoutubeImportState>) -> bool {
 }
 
 #[tauri::command]
-pub async fn analyze_song_audio(app: AppHandle, song_id: String) -> KordoraResult<SongRecord> {
+pub async fn analyze_song_audio(
+    app: AppHandle,
+    song_id: String,
+    use_demucs: Option<bool>,
+) -> KordoraResult<SongRecord> {
     let app_data_dir = app
         .path()
         .app_data_dir()
         .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
 
     let app_clone = app.clone();
+    let demucs_flag = use_demucs.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let db = app_clone.state::<Database>();
-        crate::analyzer::analyze_and_update_song(&db, &app_data_dir, &song_id)
+        crate::analyzer::analyze_and_update_song(
+            &app_clone,
+            &db,
+            &app_data_dir,
+            &song_id,
+            demucs_flag,
+        )
     })
     .await
     .map_err(|e| KordoraError::InvalidInput(format!("Analysis task error: {e}")))?
@@ -150,4 +161,63 @@ pub async fn fetch_song_lyrics(
     let song = db.get_song(&song_id)?;
     lyrics::fetch_lyrics_waterfall(&song.title, &song.artist, &song.audio_path, song.duration_ms)
         .await
+}
+
+#[tauri::command]
+pub async fn search_song_lyrics(
+    db: State<'_, Database>,
+    song_id: String,
+    track_name: String,
+    artist_name: String,
+) -> KordoraResult<Vec<LyricsCandidate>> {
+    let song = db.get_song(&song_id)?;
+    let effective_track = if track_name.trim().is_empty() && artist_name.trim().is_empty() {
+        song.title.clone()
+    } else {
+        track_name
+    };
+    let effective_artist = if effective_track == song.title && artist_name.trim().is_empty() {
+        song.artist.clone()
+    } else {
+        artist_name
+    };
+    lyrics::search_lyrics_candidates(&effective_track, &effective_artist, song.duration_ms).await
+}
+
+#[tauri::command]
+pub fn export_chordpro_file(
+    app: AppHandle,
+    filename: String,
+    content: String,
+) -> KordoraResult<String> {
+    let base_dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menemukan folder tujuan: {e}")))?;
+
+    std::fs::create_dir_all(&base_dir)?;
+
+    let sanitized: String = filename
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            _ => c,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string();
+
+    let final_name = if sanitized.is_empty() {
+        "kordora-export.cho".to_string()
+    } else if sanitized.to_lowercase().ends_with(".cho") {
+        sanitized
+    } else {
+        format!("{sanitized}.cho")
+    };
+
+    let target_path = base_dir.join(final_name);
+    std::fs::write(&target_path, content.as_bytes())?;
+    Ok(target_path.to_string_lossy().to_string())
 }

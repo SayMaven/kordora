@@ -104,4 +104,16 @@ describe('Music Domain Engine', () => {
     const positions15 = getScalePositions(0, 'majpent', TUNING_PRESETS.standard, 15);
     expect(positions15.filter((p) => p.isRoot)).toHaveLength(8);
   });
+
+  it('voices non-triad slash chords like G/F# and G/F without doubling the bass on string 1', () => {
+    const gfSharp = buildChord('G/F#', TUNING_PRESETS.standard);
+    expect(gfSharp).not.toBeNull();
+    expect(gfSharp!.frets[0]).toBe(2);
+    expect(gfSharp!.frets[5]).toBe(3);
+
+    const gf = buildChord('G/F', TUNING_PRESETS.standard);
+    expect(gf).not.toBeNull();
+    expect(gf!.frets[0]).toBe(1);
+    expect(gf!.frets[5]).toBe(3);
+  });
 });

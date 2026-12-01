@@ -12,6 +12,23 @@ export interface LrcLine {
 
 const LRC_TAG_REGEX = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 
+const CREDIT_PREFIX_REGEX =
+  /^(?:作詞|作词|作曲|編曲|编曲|歌と演奏|歌|唄|演唱|演奏|制作人|製作|制作|詞|词|曲|プロデューサー|ギター|ベース|ドラム|ボーカル|混音|母带|录音|和声|吉他|贝斯|鼓|键盘|弦乐|lyrics(?:\s+by)?|music(?:\s+by)?|arranged\s+by|composed\s+by|composer|lyricist|arranger|producer|vocal|title|artist|album)\s*[:：]/i;
+
+const TIE_IN_BANNER_REGEX =
+  /^(?:映画|ドラマ|テレビ|TV|アニメ|CM)[「『【].+[」』】].*(?:主題歌|テーマ|ソング|OP|ED)\s*$/;
+
+function isLrcCreditOrMetaLine(text: string, timeSec: number): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (CREDIT_PREFIX_REGEX.test(trimmed)) return true;
+  if (TIE_IN_BANNER_REGEX.test(trimmed)) return true;
+  if (timeSec <= 5 && /^[^-–—]{1,40}\s[-–—]\s[^-–—]{1,40}$/.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 export function parseLrc(rawLrc: string): LrcLine[] {
   const result: LrcLine[] = [];
   let globalOffsetSec = 0;
@@ -42,8 +59,10 @@ export function parseLrc(rawLrc: string): LrcLine[] {
     if (!text) continue;
 
     for (const ts of timestamps) {
+      const timeSec = Math.max(0, Number((ts + globalOffsetSec).toFixed(3)));
+      if (isLrcCreditOrMetaLine(text, timeSec)) continue;
       result.push({
-        time: Math.max(0, Number((ts + globalOffsetSec).toFixed(3))),
+        time: timeSec,
         text,
       });
     }

@@ -4,6 +4,7 @@ import {
   insertTimelineChordAfter,
   mergeTimelineChord,
   replaceTimelineChord,
+  shiftTimelineChordStart,
 } from '../timelineEdit';
 import type { TimelineChordEvent } from '../types';
 
@@ -45,5 +46,16 @@ describe('timelineEdit helpers', () => {
     expect(res.timeline[0]).toMatchObject({ chord: 'G#m7', start: 10, end: 10.88 });
     expect(res.timeline[1]).toMatchObject({ chord: 'F#', start: 10.88, end: 11.76, isUserEdited: true });
     expect(res.nextSelectedIdx).toBe(1);
+  });
+
+  it('shifts chord start time earlier or later and keeps adjacent boundary contiguous', () => {
+    const earlier = shiftTimelineChordStart(SAMPLE, 1, -0.5);
+    expect(earlier.timeline[1].start).toBe(11.26);
+    expect(earlier.timeline[0].end).toBe(11.26);
+    expect(earlier.timeline[1].isUserEdited).toBe(true);
+
+    const later = shiftTimelineChordStart(SAMPLE, 1, 0.3);
+    expect(later.timeline[1].start).toBe(12.06);
+    expect(later.timeline[0].end).toBe(12.06);
   });
 });
