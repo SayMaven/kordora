@@ -224,6 +224,19 @@ export function SongStudioView({
     }
   }, [playbackRate]);
 
+  useEffect(() => {
+    if (!audioPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      if (audioRef.current) {
+        setAudioTime(audioRef.current.currentTime);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [audioPlaying]);
+
   // Metronome scheduler
   useEffect(() => {
     if (!metronomeOn) {
@@ -288,7 +301,22 @@ export function SongStudioView({
   useEffect(() => {
     if (!audioPlaying || !autoFollow || activeTimelineIdx < 0) return;
     const rafId = window.requestAnimationFrame(() => {
-      activeCardRef.current?.scrollIntoView({
+      const el = activeCardRef.current;
+      const container = canvasRef.current;
+      if (!el) return;
+      if (container) {
+        const elRect = el.getBoundingClientRect();
+        const boxRect = container.getBoundingClientRect();
+        const topMargin = 72;
+        const bottomMargin = 96;
+        if (
+          elRect.top >= boxRect.top + topMargin &&
+          elRect.bottom <= boxRect.bottom - bottomMargin
+        ) {
+          return;
+        }
+      }
+      el.scrollIntoView({
         block: 'center',
         behavior: 'smooth',
         inline: 'nearest',
@@ -362,11 +390,37 @@ export function SongStudioView({
     activeTimelineIdx + 1 < displayedSong.timeline.length
       ? displayedSong.timeline[activeTimelineIdx + 1]
       : null;
+  const afterNextEvt =
+    activeTimelineIdx >= 0 &&
+    activeTimelineIdx + 2 < displayedSong.timeline.length
+      ? displayedSong.timeline[activeTimelineIdx + 2]
+      : null;
 
   const isTokenActive = (tokStart?: number): boolean => {
     if (tokStart === undefined || !currentEvt) return false;
     return Math.abs(tokStart - currentEvt.start) < 0.05;
   };
+
+  const isTokenNext = (tokStart?: number): boolean => {
+    if (tokStart === undefined || !nextEvt) return false;
+    return Math.abs(tokStart - nextEvt.start) < 0.05;
+  };
+
+  const beatDurSec = 60 / Math.max(40, bpm);
+  const segDur = currentEvt ? Math.max(0.1, currentEvt.end - currentEvt.start) : 1;
+  const segElapsed = currentEvt ? Math.max(0, audioTime - currentEvt.start) : 0;
+  const segProgress = currentEvt ? Math.min(1, segElapsed / segDur) : 0;
+  const segRemaining = currentEvt ? Math.max(0, currentEvt.end - audioTime) : 0;
+  const totalSegBeats = currentEvt
+    ? Math.min(8, Math.max(1, Math.round(segDur / beatDurSec)))
+    : 0;
+  const activeSegBeat =
+    totalSegBeats > 0
+      ? Math.min(totalSegBeats - 1, Math.floor(segProgress * totalSegBeats))
+      : -1;
+  const isNextReady = Boolean(
+    audioPlaying && currentEvt && nextEvt && segRemaining <= Math.min(0.65, beatDurSec),
+  );
 
   const findTimelineIndexByStart = (startSec?: number): number | null => {
     if (startSec === undefined || !displayedSong) return null;
@@ -911,6 +965,71 @@ export function SongStudioView({
         </div>
       </div>
 
+      {displayedSong.timeline.length > 0 && !editMode && (
+        <div className={styles.stickyHudStrip}>
+          <div className={styles.liveHud} style={{ width: '100%', justifyContent: 'space-between' }} aria-label="Chord sedang berjalan">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div className={styles.hudSlot}>
+                <span className={styles.hudLabel}>
+                  Now {currentEvt ? `· -${segRemaining.toFixed(1)}s` : ''}
+                </span>
+                <span className={styles.hudChord}>
+                  {currentEvt ? formatShownChord(currentEvt.chord) : '—'}
+                </span>
+              </div>
+              {totalSegBeats >= 2 && (
+                <span className={styles.beatDots} aria-hidden="true">
+                  {Array.from({ length: totalSegBeats }).map((_, bIdx) => (
+                    <span
+                      key={bIdx}
+                      className={`${styles.beatDot} ${bIdx === activeSegBeat ? styles.beatDotActive : ''}`}
+                    />
+                  ))}
+                </span>
+              )}
+              <ArrowRight size={14} style={{ color: 'var(--c-faint)' }} />
+              <div className={styles.hudSlot}>
+                <span className={styles.hudLabel}>
+                  {isNextReady ? 'Siap Pindah' : 'Next'}
+                </span>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 15,
+                    fontWeight: isNextReady ? 700 : 600,
+                    color: isNextReady ? 'var(--c-accent)' : undefined,
+                  }}
+                >
+                  {nextEvt ? formatShownChord(nextEvt.chord) : '—'}
+                </span>
+              </div>
+              {afterNextEvt && (
+                <>
+                  <ArrowRight size={12} style={{ color: 'var(--c-faint)' }} />
+                  <div className={styles.hudSlot}>
+                    <span className={styles.hudLabel}>Lalu</span>
+                    <span className="mono" style={{ fontSize: 13, color: 'var(--c-muted)' }}>
+                      {formatShownChord(afterNextEvt.chord)}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
+              {bpm} BPM · {formatTimeSec(audioTime)}
+            </span>
+            {currentEvt && (
+              <div className={styles.cardProgressTrack}>
+                <div
+                  className={styles.cardProgressFill}
+                  style={{ transform: `scaleX(${segProgress})` }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       <div ref={canvasRef} className={styles.canvasArea}>
         <div className={styles.sheetContainer}>
           <header className={styles.songHeading}>
@@ -925,24 +1044,6 @@ export function SongStudioView({
                 • <span className="mono">{bpm} BPM</span>
               </p>
             </div>
-
-            {displayedSong.timeline.length > 0 && (
-              <div className={styles.liveHud} aria-label="Chord sedang berjalan">
-                <div className={styles.hudSlot}>
-                  <span className={styles.hudLabel}>Now</span>
-                  <span className={styles.hudChord}>
-                    {currentEvt ? formatShownChord(currentEvt.chord) : '—'}
-                  </span>
-                </div>
-                <ArrowRight size={14} style={{ color: 'var(--c-faint)' }} />
-                <div className={styles.hudSlot}>
-                  <span className={styles.hudLabel}>Next</span>
-                  <span className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
-                    {nextEvt ? formatShownChord(nextEvt.chord) : '—'}
-                  </span>
-                </div>
-              </div>
-            )}
           </header>
 
           {usedChords.length > 0 && !editMode && (
@@ -1153,6 +1254,7 @@ export function SongStudioView({
                 {displayedSong.timeline.map((evt, idx) => {
                   const shown = formatShownChord(evt.chord);
                   const isActive = idx === activeTimelineIdx;
+                  const isNext = isNextReady && idx === activeTimelineIdx + 1;
                   const lowConf = evt.confidence < 0.55;
 
                   return (
@@ -1161,8 +1263,8 @@ export function SongStudioView({
                       ref={isActive ? activeCardRef : undefined}
                       type="button"
                       className={`${styles.ufretCard} ${isActive ? styles.ufretCardActive : ''} ${
-                        lowConf ? styles.ufretCardLowConf : ''
-                      }`}
+                        isNext ? styles.cardNextReady : ''
+                      } ${lowConf ? styles.ufretCardLowConf : ''}`}
                       onClick={() => {
                         if (audioRef.current) {
                           audioRef.current.currentTime = evt.start;
@@ -1180,6 +1282,24 @@ export function SongStudioView({
                         <span>{formatTimeSec(evt.start)}</span>
                         <span>{evt.isUserEdited ? 'edited' : `${Math.round(evt.confidence * 100)}%`}</span>
                       </div>
+                      {isActive && totalSegBeats >= 2 && (
+                        <span className={styles.beatDots} aria-hidden="true">
+                          {Array.from({ length: totalSegBeats }).map((_, bIdx) => (
+                            <span
+                              key={bIdx}
+                              className={`${styles.beatDot} ${bIdx === activeSegBeat ? styles.beatDotActive : ''}`}
+                            />
+                          ))}
+                        </span>
+                      )}
+                      {isActive && (
+                        <span className={styles.cardProgressTrack}>
+                          <span
+                            className={styles.cardProgressFill}
+                            style={{ display: 'block', transform: `scaleX(${segProgress})` }}
+                          />
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1228,12 +1348,15 @@ export function SongStudioView({
                         .map((t, tIdx) => {
                           const shown = formatShownChord(t.chord!);
                           const active = isTokenActive(t.start);
+                          const isNext = isNextReady && isTokenNext(t.start);
                           return (
                             <button
                               key={`${lIdx}-${tIdx}`}
                               ref={active ? activeCardRef : undefined}
                               type="button"
-                              className={`${styles.ufretCard} ${active ? styles.ufretCardActive : ''}`}
+                              className={`${styles.ufretCard} ${active ? styles.ufretCardActive : ''} ${
+                                isNext ? styles.cardNextReady : ''
+                              }`}
                               onClick={() => {
                                 if (t.start !== undefined && audioRef.current) {
                                   audioRef.current.currentTime = t.start;
@@ -1247,6 +1370,24 @@ export function SongStudioView({
                               {t.start !== undefined && (
                                 <span className={styles.chordBtnTime}>
                                   {formatTimeSec(t.start)}
+                                </span>
+                              )}
+                              {active && totalSegBeats >= 2 && (
+                                <span className={styles.beatDots} aria-hidden="true">
+                                  {Array.from({ length: totalSegBeats }).map((_, bIdx) => (
+                                    <span
+                                      key={bIdx}
+                                      className={`${styles.beatDot} ${bIdx === activeSegBeat ? styles.beatDotActive : ''}`}
+                                    />
+                                  ))}
+                                </span>
+                              )}
+                              {active && (
+                                <span className={styles.cardProgressTrack}>
+                                  <span
+                                    className={styles.cardProgressFill}
+                                    style={{ display: 'block', transform: `scaleX(${segProgress})` }}
+                                  />
                                 </span>
                               )}
                             </button>
@@ -1266,13 +1407,16 @@ export function SongStudioView({
                           const shown = tok.chord ? formatShownChord(tok.chord) : undefined;
                           if (chordsOnly && !shown) return null;
                           const tokActive = isTokenActive(tok.start);
+                          const tokNext = isNextReady && isTokenNext(tok.start);
                           return (
                             <span key={tokIdx} className={styles.token}>
                               {shown ? (
                                 <button
                                   type="button"
                                   ref={tokActive ? activeCardRef : undefined}
-                                  className={`${styles.chordBtn} ${tokActive ? styles.chordBtnActive : ''}`}
+                                  className={`${styles.chordBtn} ${tokActive ? styles.chordBtnActive : ''} ${
+                                    tokNext ? styles.cardNextReady : ''
+                                  }`}
                                   onClick={() => {
                                     if (tok.start !== undefined && audioRef.current) {
                                       audioRef.current.currentTime = tok.start;
@@ -1290,6 +1434,24 @@ export function SongStudioView({
                                     )}
                                   </span>
                                   {showDiagrams && renderInlineDiagram(shown)}
+                                  {tokActive && totalSegBeats >= 2 && (
+                                    <span className={styles.beatDots} aria-hidden="true">
+                                      {Array.from({ length: totalSegBeats }).map((_, bIdx) => (
+                                        <span
+                                          key={bIdx}
+                                          className={`${styles.beatDot} ${bIdx === activeSegBeat ? styles.beatDotActive : ''}`}
+                                        />
+                                      ))}
+                                    </span>
+                                  )}
+                                  {tokActive && (
+                                    <span className={styles.cardProgressTrack}>
+                                      <span
+                                        className={styles.cardProgressFill}
+                                        style={{ display: 'block', transform: `scaleX(${segProgress})` }}
+                                      />
+                                    </span>
+                                  )}
                                 </button>
                               ) : (
                                 <span className={styles.chordBtn} aria-hidden="true">
