@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookmarkPlus, Mic, MicOff, RotateCcw, Volume2 } from 'lucide-react';
+import { BookmarkPlus, Check, Mic, MicOff, RotateCcw, Volume2 } from 'lucide-react';
 import {
   detectPitchFromSamples,
+  midiToFrequency,
   playPluckedMidi,
   strumMidiNotes,
   type PitchReading,
@@ -19,6 +20,7 @@ import {
   findVoicings,
   formatChordSymbol,
   getDiatonicChords,
+  mod12,
 } from '../domain/musicEngine';
 import type {
   ChordVoicing,
@@ -57,17 +59,25 @@ export function ChordLabView({
   const [tunerActive, setTunerActive] = useState(false);
   const [tunerError, setTunerError] = useState<string | null>(null);
   const [reading, setReading] = useState<PitchReading | null>(null);
+  const [lockedStringIdx, setLockedStringIdx] = useState<number | null>(null);
+  const [tunedStrings, setTunedStrings] = useState<Set<number>>(() => new Set());
   const tunerStreamRef = useRef<MediaStream | null>(null);
+  const tunerCtxRef = useRef<AudioContext | null>(null);
   const tunerRafRef = useRef<number>(0);
 
   useEffect(() => {
     setReverseFrets(new Array(tuning.midi.length).fill('x'));
+    setLockedStringIdx(null);
+    setTunedStrings(new Set());
   }, [tuning.id]);
 
   useEffect(() => {
     return () => {
       if (tunerRafRef.current) cancelAnimationFrame(tunerRafRef.current);
       tunerStreamRef.current?.getTracks().forEach((t) => t.stop());
+      if (tunerCtxRef.current && tunerCtxRef.current.state !== 'closed') {
+        void tunerCtxRef.current.close();
+      }
     };
   }, []);
 
@@ -96,32 +106,104 @@ export function ChordLabView({
       if (tunerRafRef.current) cancelAnimationFrame(tunerRafRef.current);
       tunerStreamRef.current?.getTracks().forEach((t) => t.stop());
       tunerStreamRef.current = null;
+      if (tunerCtxRef.current && tunerCtxRef.current.state !== 'closed') {
+        void tunerCtxRef.current.close();
+      }
+      tunerCtxRef.current = null;
       setTunerActive(false);
       setReading(null);
       return;
     }
 
     setTunerError(null);
+    setTunedStrings(new Set());
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
       tunerStreamRef.current = stream;
       const Ctx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext })
           .webkitAudioContext;
       const ctx = new Ctx();
+      tunerCtxRef.current = ctx;
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 2048;
+      analyser.fftSize = 4096;
       source.connect(analyser);
 
       const buffer = new Float32Array(analyser.fftSize);
+      const recentMidis: number[] = [];
+      let lastHitAt = 0;
+      let inTuneStreak = 0;
+      let lastInTuneIdx = -1;
       setTunerActive(true);
 
       const loop = () => {
         analyser.getFloatTimeDomainData(buffer);
         const res = detectPitchFromSamples(buffer, ctx.sampleRate);
-        if (res) setReading(res);
+        const now = performance.now();
+        if (res) {
+          if (
+            recentMidis.length > 0 &&
+            Math.abs(res.midiFloat - recentMidis[recentMidis.length - 1]) > 1.8
+          ) {
+            recentMidis.length = 0;
+          }
+          recentMidis.push(res.midiFloat);
+          if (recentMidis.length > 3) recentMidis.shift();
+          const sorted = [...recentMidis].sort((a, b) => a - b);
+          const medianMidi = sorted[Math.floor(sorted.length / 2)];
+          const smoothFreq = midiToFrequency(medianMidi);
+          const nearestMidi = Math.round(medianMidi);
+          const smoothCents = Math.round((medianMidi - nearestMidi) * 100);
+          const smoothed: PitchReading = {
+            frequency: smoothFreq,
+            midiFloat: medianMidi,
+            noteName: NOTES[mod12(nearestMidi)],
+            octave: Math.floor(nearestMidi / 12) - 1,
+            cents: smoothCents,
+          };
+          setReading(smoothed);
+          lastHitAt = now;
+
+          // Mark string tuned after ~4 consecutive stable in-tune frames
+          let minIdx = 0;
+          let minDiff = Infinity;
+          tuning.midi.forEach((m, idx) => {
+            const d = Math.abs(medianMidi - m);
+            if (d < minDiff) {
+              minDiff = d;
+              minIdx = idx;
+            }
+          });
+          if (minDiff * 100 <= 5) {
+            if (lastInTuneIdx === minIdx) {
+              inTuneStreak += 1;
+            } else {
+              lastInTuneIdx = minIdx;
+              inTuneStreak = 1;
+            }
+            if (inTuneStreak >= 4) {
+              setTunedStrings((prev) => {
+                if (prev.has(minIdx)) return prev;
+                const next = new Set(prev);
+                next.add(minIdx);
+                return next;
+              });
+            }
+          } else {
+            inTuneStreak = 0;
+          }
+        } else if (lastHitAt > 0 && now - lastHitAt > 900) {
+          recentMidis.length = 0;
+          setReading(null);
+        }
         tunerRafRef.current = requestAnimationFrame(loop);
       };
       loop();
@@ -397,47 +479,212 @@ export function ChordLabView({
         </section>
       )}
 
-      {tab === 'tuner' && (
-        <section className={styles.card}>
-          <div className={styles.tunerBox}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>Real-Time Guitar Tuner (Web Audio)</h2>
-            <div className={styles.tunerNote}>
-              {reading ? `${reading.noteName}${reading.octave}` : '--'}
-            </div>
-            <div className="mono" style={{ fontSize: 13, color: 'var(--c-muted)' }}>
-              {reading
-                ? `${reading.frequency.toFixed(1)} Hz (${reading.cents >= 0 ? '+' : ''}${reading.cents} cents)`
-                : tunerActive
-                  ? 'Petik satu senar dengan jelas...'
-                  : 'Aktifkan mikrofon untuk mulai menyetem'}
-            </div>
+      {tab === 'tuner' && (() => {
+        let targetIdx = lockedStringIdx;
+        if (targetIdx === null && reading) {
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          tuning.midi.forEach((m, i) => {
+            const dist = Math.abs(reading.midiFloat - m);
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestIdx = i;
+            }
+          });
+          targetIdx = bestIdx;
+        }
+        const targetMidi = targetIdx !== null ? tuning.midi[targetIdx] : null;
+        const targetFreq = targetMidi !== null ? midiToFrequency(targetMidi) : null;
+        const targetNote =
+          targetMidi !== null
+            ? `${NOTES[mod12(targetMidi)]}${Math.floor(targetMidi / 12) - 1}`
+            : null;
+        const targetStringNum = targetIdx !== null ? tuning.midi.length - targetIdx : null;
 
-            <div className={styles.tunerMeter}>
-              <div
-                className={styles.tunerNeedle}
-                style={{
-                  left: `${reading ? Math.min(100, Math.max(0, 50 + reading.cents)) : 50}%`,
-                  background:
-                    reading && Math.abs(reading.cents) <= 5
-                      ? 'var(--g3)'
-                      : 'var(--c-accent)',
-                }}
-              />
+        const relativeCents =
+          reading && targetMidi !== null
+            ? Math.round((reading.midiFloat - targetMidi) * 100)
+            : reading?.cents ?? 0;
+        const clampedGaugeCents = Math.max(-50, Math.min(50, relativeCents));
+        const isInTune = Boolean(reading) && Math.abs(relativeCents) <= 5;
+        const isFar = Boolean(reading) && Math.abs(relativeCents) > 20;
+
+        let guideText = tunerActive
+          ? 'Petik satu senar gitar yang ingin disetem...'
+          : 'Klik "Aktifkan Mikrofon" untuk mulai menyetem gitar';
+        let guideClass = styles.tunerStatusIdle;
+
+        if (reading) {
+          if (Math.abs(relativeCents) <= 5) {
+            guideText = 'PAS! Nada sudah tepat';
+            guideClass = styles.tunerStatusOk;
+          } else if (relativeCents < -5) {
+            guideText =
+              relativeCents < -120
+                ? 'Terlalu rendah — Kencangkan senar jauh lagi ↑'
+                : `Terlalu rendah (${relativeCents} cents) — Kencangkan / Putar Naik ↑`;
+            guideClass = isFar ? styles.tunerStatusDanger : styles.tunerStatusWarn;
+          } else {
+            guideText =
+              relativeCents > 120
+                ? 'Terlalu tinggi — Kendurkan senar turun ↓'
+                : `Terlalu tinggi (+${relativeCents} cents) — Kendurkan / Putar Turun ↓`;
+            guideClass = isFar ? styles.tunerStatusDanger : styles.tunerStatusWarn;
+          }
+        }
+
+        return (
+          <section className={styles.card}>
+            <div className={styles.tunerBox}>
+              <div className={styles.tunerHeader}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>
+                    Tuner Gitar Real-Time · {tuning.name}
+                  </h2>
+                  <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--c-muted)' }}>
+                    {lockedStringIdx !== null
+                      ? `Terkunci pada Senar ${tuning.midi.length - lockedStringIdx} (${targetNote}). Klik lagi kartu senar untuk kembali ke mode otomatis.`
+                      : 'Mode Otomatis: petik senar mana saja atau klik salah satu kartu senar di bawah untuk mengunci target & mendengar nada patokan.'}
+                  </p>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {lockedStringIdx !== null && (
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => setLockedStringIdx(null)}
+                    >
+                      Mode Otomatis
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    onClick={() => void toggleTuner()}
+                  >
+                    {tunerActive ? <MicOff size={15} /> : <Mic size={15} />}
+                    {tunerActive ? 'Matikan Mikrofon' : 'Aktifkan Mikrofon'}
+                  </button>
+                </div>
+              </div>
+
+              <div className={styles.tunerStringsGrid}>
+                {tuning.midi.map((midi, idx) => {
+                  const stringNum = tuning.midi.length - idx;
+                  const noteLabel = `${NOTES[mod12(midi)]}${Math.floor(midi / 12) - 1}`;
+                  const freq = midiToFrequency(midi);
+                  const isTarget = targetIdx === idx;
+                  const isDone = tunedStrings.has(idx);
+                  return (
+                    <div
+                      key={`${stringNum}-${noteLabel}`}
+                      role="button"
+                      tabIndex={0}
+                      className={`${styles.tunerStringCard} ${isTarget ? styles.tunerStringCardTarget : ''} ${
+                        isDone ? styles.tunerStringCardDone : ''
+                      }`}
+                      onClick={() =>
+                        setLockedStringIdx((prev) => (prev === idx ? null : idx))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setLockedStringIdx((prev) => (prev === idx ? null : idx));
+                        }
+                      }}
+                      title={`Klik untuk ${lockedStringIdx === idx ? 'lepas kunci' : `kunci target ke Senar ${stringNum} (${noteLabel})`}`}
+                    >
+                      <span className={styles.tunerStringNum}>
+                        Senar {stringNum} {isDone ? '✓' : ''}
+                      </span>
+                      <span className={styles.tunerStringNote}>{noteLabel}</span>
+                      <span className={styles.tunerStringHz}>{freq.toFixed(1)} Hz</span>
+                      <button
+                        type="button"
+                        className={styles.tunerRefBtn}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playPluckedMidi(midi);
+                        }}
+                        title={`Bunyikan nada patokan Senar ${stringNum} (${noteLabel})`}
+                      >
+                        <Volume2 size={11} />
+                        Dengar
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className={styles.tunerDisplay}>
+                <div className="mono" style={{ fontSize: 12, color: 'var(--c-muted)' }}>
+                  {targetIdx !== null && targetNote && targetFreq
+                    ? `Target: Senar ${targetStringNum} · ${targetNote} (${targetFreq.toFixed(1)} Hz)`
+                    : 'Target: Menunggu deteksi senar'}
+                </div>
+
+                <div
+                  className={styles.tunerNote}
+                  style={{
+                    color: !reading
+                      ? 'var(--c-faint)'
+                      : isInTune
+                        ? 'var(--g3)'
+                        : isFar
+                          ? 'var(--c-root)'
+                          : 'var(--c-warn)',
+                  }}
+                >
+                  {reading ? `${reading.noteName}${reading.octave}` : '--'}
+                </div>
+
+                <div className={`${styles.tunerStatusBanner} ${guideClass}`}>
+                  {isInTune && <Check size={15} />}
+                  {guideText}
+                </div>
+
+                <div className={styles.tunerGaugeWrap}>
+                  <div className={styles.tunerMeter}>
+                    <div className={styles.tunerSweetSpot} title="Zona Pas (±5 cents)" />
+                    <div
+                      className={styles.tunerNeedle}
+                      style={{
+                        left: `${reading ? 50 + clampedGaugeCents : 50}%`,
+                        background: !reading
+                          ? 'var(--c-grid)'
+                          : isInTune
+                            ? 'var(--g3)'
+                            : isFar
+                              ? 'var(--c-root)'
+                              : 'var(--c-warn)',
+                      }}
+                    />
+                  </div>
+                  <div className={styles.tunerTicks}>
+                    <span>-50 (Rendah)</span>
+                    <span>-25</span>
+                    <span style={{ color: 'var(--g4)', fontWeight: 700 }}>0 (PAS)</span>
+                    <span>+25</span>
+                    <span>+50 (Tinggi)</span>
+                  </div>
+                </div>
+
+                <div className="mono" style={{ fontSize: 12, color: 'var(--c-muted)' }}>
+                  {reading
+                    ? `Terbaca: ${reading.frequency.toFixed(1)} Hz`
+                    : 'Tips: petik 1 senar saja dengan jelas di ruangan yang tenang.'}
+                </div>
+              </div>
+
+              {tunerError && (
+                <p style={{ color: 'var(--c-danger)', fontSize: 12, margin: 0 }}>
+                  {tunerError}
+                </p>
+              )}
             </div>
-
-            {tunerError && (
-              <p style={{ color: 'var(--c-danger)', fontSize: 12, margin: 0 }}>
-                {tunerError}
-              </p>
-            )}
-
-            <button type="button" className={styles.btnPrimary} onClick={toggleTuner}>
-              {tunerActive ? <MicOff size={15} /> : <Mic size={15} />}
-              {tunerActive ? 'Matikan Tuner' : 'Mulai Tuner'}
-            </button>
-          </div>
-        </section>
-      )}
+          </section>
+        );
+      })()}
     </div>
   );
 }

@@ -182,34 +182,205 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  padding: 28px 16px;
+  gap: 18px;
+  padding: 20px 16px 24px;
   text-align: center;
+}
+
+.tunerHeader {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--c-line);
+  text-align: left;
+}
+
+.tunerStringsGrid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .tunerStringsGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.tunerStringCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--c-border);
+  background: var(--c-canvas);
+  color: var(--c-ink);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
+}
+
+.tunerStringCard:hover {
+  border-color: var(--c-grid);
+}
+
+.tunerStringCardTarget {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft);
+  box-shadow: 0 0 0 2px var(--c-accent-soft);
+}
+
+.tunerStringCardDone {
+  border-color: var(--g3);
+}
+
+.tunerStringNum {
+  font-size: 11px;
+  color: var(--c-muted);
+  font-weight: 600;
+}
+
+.tunerStringNote {
+  font-family: var(--f-mono);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.tunerStringHz {
+  font-family: var(--f-mono);
+  font-size: 10.5px;
+  color: var(--c-muted);
+}
+
+.tunerRefBtn {
+  margin-top: 2px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-muted);
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.tunerRefBtn:hover {
+  color: var(--c-ink);
+  border-color: var(--c-accent);
+}
+
+.tunerDisplay {
+  width: 100%;
+  max-width: 520px;
+  padding: 20px 22px;
+  border-radius: var(--r-lg);
+  background: var(--c-canvas);
+  border: 1px solid var(--c-line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
 }
 
 .tunerNote {
   font-family: var(--f-mono);
-  font-size: 56px;
+  font-size: 54px;
   font-weight: 700;
   line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.tunerStatusBanner {
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tunerStatusOk {
+  background: color-mix(in oklch, var(--g2) 18%, transparent);
+  color: var(--g4);
+  border: 1px solid color-mix(in oklch, var(--g3) 45%, transparent);
+}
+
+.tunerStatusWarn {
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+  border: 1px solid color-mix(in oklch, var(--c-warn) 40%, transparent);
+}
+
+.tunerStatusDanger {
+  background: var(--c-root-soft);
+  color: var(--c-root);
+  border: 1px solid color-mix(in oklch, var(--c-root) 40%, transparent);
+}
+
+.tunerStatusIdle {
+  background: var(--c-panel);
+  color: var(--c-muted);
+  border: 1px solid var(--c-border);
+}
+
+.tunerGaugeWrap {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
 }
 
 .tunerMeter {
   width: 100%;
-  max-width: 340px;
-  height: 10px;
+  height: 14px;
   border-radius: var(--r-pill);
   background: var(--c-panel);
   border: 1px solid var(--c-border);
   position: relative;
+  overflow: visible;
+}
+
+.tunerSweetSpot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 45%;
+  width: 10%;
+  background: color-mix(in oklch, var(--g2) 28%, transparent);
+  border-left: 1px dashed var(--g3);
+  border-right: 1px dashed var(--g3);
 }
 
 .tunerNeedle {
   position: absolute;
-  top: -4px;
-  width: 8px;
-  height: 16px;
-  border-radius: 4px;
+  top: -5px;
+  width: 10px;
+  height: 22px;
+  border-radius: 5px;
   background: var(--c-accent);
   transform: translateX(-50%);
+  transition: left 0.08s ease-out, background 0.12s;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.tunerTicks {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--f-mono);
+  font-size: 10.5px;
+  color: var(--c-muted);
 }

@@ -93,13 +93,15 @@ export function playMetronomeClick(accent: boolean): void {
 
 export interface PitchReading {
   frequency: number;
+  midiFloat: number;
   noteName: string;
   octave: number;
   cents: number;
 }
 
 /**
- * Autocorrelation pitch detector for the built-in real-time tuner.
+ * YIN (Cumulative Mean Normalized Difference Function) pitch detector
+ * for accurate, octave-safe real-time guitar tuning.
  */
 export function detectPitchFromSamples(
   samples: Float32Array,
@@ -111,41 +113,77 @@ export function detectPitchFromSamples(
     rms += samples[i] * samples[i];
   }
   rms = Math.sqrt(rms / size);
-  if (rms < 0.012) return null;
+  if (rms < 0.01) return null;
 
-  const minLag = Math.floor(sampleRate / 1000);
-  const maxLag = Math.min(Math.floor(sampleRate / 65), Math.floor(size / 2));
+  // Use a fixed integration window W <= size/2 so d(lag) is unbiased across all lags.
+  const halfSize = Math.floor(size / 2);
+  const minLag = Math.max(2, Math.floor(sampleRate / 520)); // ~520 Hz (above E4 sharp, rejects high whistle noise)
+  const maxLag = Math.min(Math.floor(sampleRate / 65), halfSize - 1); // ~65 Hz (C2+)
+  if (maxLag <= minLag + 2) return null;
 
-  let bestLag = -1;
-  let bestCorr = 0;
-
-  for (let lag = minLag; lag <= maxLag; lag++) {
-    let corr = 0;
-    let normA = 0;
-    let normB = 0;
-    for (let i = 0; i < size - lag; i++) {
-      const a = samples[i];
-      const b = samples[i + lag];
-      corr += a * b;
-      normA += a * a;
-      normB += b * b;
+  // 1. Squared difference function d(tau)
+  const yinBuffer = new Float32Array(maxLag + 1);
+  for (let tau = 1; tau <= maxLag; tau++) {
+    let sum = 0;
+    for (let j = 0; j < halfSize; j++) {
+      const delta = samples[j] - samples[j + tau];
+      sum += delta * delta;
     }
-    const denom = Math.sqrt(normA * normB);
-    const normalized = denom > 0 ? corr / denom : 0;
-    if (normalized > bestCorr) {
-      bestCorr = normalized;
-      bestLag = lag;
+    yinBuffer[tau] = sum;
+  }
+
+  // 2. Cumulative Mean Normalized Difference Function d'(tau)
+  yinBuffer[0] = 1;
+  let runningSum = 0;
+  for (let tau = 1; tau <= maxLag; tau++) {
+    runningSum += yinBuffer[tau];
+    yinBuffer[tau] = runningSum > 0 ? (yinBuffer[tau] * tau) / runningSum : 1;
+  }
+
+  // 3. Absolute threshold: pick the FIRST dip below threshold (prevents picking 2T / octave down)
+  const YIN_THRESHOLD = 0.16;
+  let tauEstimate = -1;
+  for (let tau = minLag; tau <= maxLag; tau++) {
+    if (yinBuffer[tau] < YIN_THRESHOLD) {
+      while (tau + 1 <= maxLag && yinBuffer[tau + 1] < yinBuffer[tau]) {
+        tau++;
+      }
+      tauEstimate = tau;
+      break;
     }
   }
 
-  if (bestLag <= 0 || bestCorr < 0.78) return null;
+  // Fallback only for still-clearly-periodic signals (< 0.19); reject noisy/unpitched frames
+  if (tauEstimate === -1) {
+    let minVal = Infinity;
+    for (let tau = minLag; tau <= maxLag; tau++) {
+      if (yinBuffer[tau] < minVal) {
+        minVal = yinBuffer[tau];
+        tauEstimate = tau;
+      }
+    }
+    if (minVal > 0.19 || tauEstimate === -1) return null;
+  }
 
-  const frequency = sampleRate / bestLag;
+  // 4. Parabolic interpolation around tauEstimate for sub-cent accuracy
+  let betterTau = tauEstimate;
+  if (tauEstimate > minLag && tauEstimate < maxLag) {
+    const s0 = yinBuffer[tauEstimate - 1];
+    const s1 = yinBuffer[tauEstimate];
+    const s2 = yinBuffer[tauEstimate + 1];
+    const denom = 2 * s1 - s2 - s0;
+    if (denom !== 0) {
+      const shift = (s2 - s0) / (2 * denom);
+      betterTau = tauEstimate + Math.max(-0.5, Math.min(0.5, shift));
+    }
+  }
+
+  const frequency = sampleRate / betterTau;
   const midiFloat = 69 + 12 * Math.log2(frequency / 440);
   const nearestMidi = Math.round(midiFloat);
   const cents = Math.round((midiFloat - nearestMidi) * 100);
   const octave = Math.floor(nearestMidi / 12) - 1;
   const noteName = NOTES[mod12(nearestMidi)];
 
-  return { frequency, noteName, octave, cents };
+  return { frequency, midiFloat, noteName, octave, cents };
 }
