@@ -192,18 +192,10 @@ export function SongStudioView({
   }, [analyzing]);
 
   useEffect(() => {
-    if (!song) return;
     setTranspose(0);
-    setCapo(song.meta.capo);
-    setBpm(song.meta.defaultBpm || 100);
-    setDraftChordPro(songToChordPro(song));
     setEditMode(false);
     setSelectedChord(null);
     setSelectedTimelineIdx(null);
-    setLyricOffsetMs(song.meta.lyricOffsetMs ?? 0);
-    setViewLayout(
-      song.meta.syncedLrc || song.timeline.length === 0 ? 'sheet' : 'timeline',
-    );
     setMetronomeOn(false);
     setAutoScrollOn(false);
     setAudioPlaying(false);
@@ -211,7 +203,20 @@ export function SongStudioView({
     setAudioDuration(0);
     setLoopA(null);
     setLoopB(null);
-  }, [songId, song]);
+    if (song) {
+      setViewLayout(
+        song.meta.syncedLrc || song.timeline.length === 0 ? 'sheet' : 'timeline',
+      );
+    }
+  }, [songId]);
+
+  useEffect(() => {
+    if (!song) return;
+    setCapo(song.meta.capo);
+    setBpm(song.meta.defaultBpm || 100);
+    setDraftChordPro(songToChordPro(song));
+    setLyricOffsetMs(song.meta.lyricOffsetMs ?? 0);
+  }, [song]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -281,13 +286,16 @@ export function SongStudioView({
   }, [displayedSong, audioTime]);
 
   useEffect(() => {
-    if (audioPlaying && autoFollow && activeTimelineIdx >= 0 && activeCardRef.current) {
-      activeCardRef.current.scrollIntoView({
+    if (!audioPlaying || !autoFollow || activeTimelineIdx < 0) return;
+    const rafId = window.requestAnimationFrame(() => {
+      activeCardRef.current?.scrollIntoView({
         block: 'center',
         behavior: 'smooth',
+        inline: 'nearest',
       });
-    }
-  }, [audioPlaying, autoFollow, activeTimelineIdx]);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [audioPlaying, autoFollow, activeTimelineIdx, viewLayout]);
 
   const chordVoicingCache = useMemo(() => {
     const map = new Map<string, ChordVoicing | null>();
@@ -1137,19 +1145,9 @@ export function SongStudioView({
 
           {displayedSong.timeline.length > 0 && viewLayout === 'timeline' && !editMode && (
             <section className={styles.sectionBlock}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <span className={styles.sectionTitle}>
-                  Timeline Chord Tersinkron Audio ({displayedSong.timeline.length} segmen) — Klik untuk Jump &amp; Edit
-                </span>
-                <button
-                  type="button"
-                  className={`${styles.toggleBtn} ${autoFollow ? styles.toggleBtnActive : ''}`}
-                  style={{ height: 26, fontSize: 11 }}
-                  onClick={() => setAutoFollow((v) => !v)}
-                >
-                  Auto-Follow: {autoFollow ? 'ON' : 'OFF'}
-                </button>
-              </div>
+              <span className={styles.sectionTitle}>
+                Timeline Chord Tersinkron Audio ({displayedSong.timeline.length} segmen) — Klik untuk Jump &amp; Edit
+              </span>
 
               <div className={showDiagrams ? styles.timelineGrid : styles.timelineCompactGrid}>
                 {displayedSong.timeline.map((evt, idx) => {
@@ -1677,10 +1675,23 @@ export function SongStudioView({
             <audio
               ref={audioRef}
               src={resolveAudioSrc(song.meta.audioPath) ?? undefined}
-              onLoadedMetadata={(e) => setAudioDuration(e.currentTarget.duration || 0)}
+              onLoadedMetadata={(e) => {
+                const d = e.currentTarget.duration;
+                if (Number.isFinite(d) && d > 0) setAudioDuration(d);
+              }}
+              onDurationChange={(e) => {
+                const d = e.currentTarget.duration;
+                if (Number.isFinite(d) && d > 0) setAudioDuration(d);
+              }}
+              onPlay={() => setAudioPlaying(true)}
+              onPause={() => setAudioPlaying(false)}
               onTimeUpdate={(e) => {
                 const t = e.currentTarget.currentTime;
                 setAudioTime(t);
+                const d = e.currentTarget.duration;
+                if (Number.isFinite(d) && d > 0 && d !== audioDuration) {
+                  setAudioDuration(d);
+                }
                 if (loopA !== null && loopB !== null && loopB > loopA && t >= loopB) {
                   e.currentTarget.currentTime = loopA;
                 }
@@ -1696,10 +1707,8 @@ export function SongStudioView({
                 if (!el) return;
                 if (audioPlaying) {
                   el.pause();
-                  setAudioPlaying(false);
                 } else {
                   void el.play();
-                  setAudioPlaying(true);
                 }
               }}
             >
@@ -1707,24 +1716,38 @@ export function SongStudioView({
               {audioPlaying ? 'Pause' : 'Play Audio'}
             </button>
 
-            <input
-              type="range"
-              min={0}
-              max={audioDuration || 1}
-              step={0.1}
-              value={audioTime}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                setAudioTime(next);
-                if (audioRef.current) audioRef.current.currentTime = next;
-              }}
-              aria-label="Posisi audio"
-              style={{ flex: 1, minWidth: 120 }}
-            />
+            {(() => {
+              const timelineEndSec =
+                displayedSong && displayedSong.timeline.length > 0
+                  ? displayedSong.timeline[displayedSong.timeline.length - 1].end
+                  : 0;
+              const effectiveDuration =
+                Number.isFinite(audioDuration) && audioDuration > 0
+                  ? audioDuration
+                  : timelineEndSec;
+              return (
+                <>
+                  <input
+                    type="range"
+                    min={0}
+                    max={effectiveDuration || 1}
+                    step={0.1}
+                    value={Math.min(audioTime, effectiveDuration || audioTime)}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setAudioTime(next);
+                      if (audioRef.current) audioRef.current.currentTime = next;
+                    }}
+                    aria-label="Posisi audio"
+                    style={{ flex: 1, minWidth: 120 }}
+                  />
 
-            <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
-              {formatTimeSec(audioTime)} / {formatTimeSec(audioDuration)}
-            </span>
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
+                    {formatTimeSec(audioTime)} / {formatTimeSec(effectiveDuration)}
+                  </span>
+                </>
+              );
+            })()}
 
             <select
               className={styles.toggleBtn}

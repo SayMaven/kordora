@@ -73,8 +73,10 @@ export function parseLrc(rawLrc: string): LrcLine[] {
 }
 
 const LINE_LEAD_TOLERANCE_SEC = 0.22;
+const DOWNBEAT_RING_LEAD_SEC = 0.38;
+const DOWNBEAT_RING_MIN_OVERLAP_SEC = 0.8;
 const LINE_TAIL_TOLERANCE_SEC = 0.15;
-const INTERLUDE_GAP_THRESHOLD_SEC = 4.5;
+const INTERLUDE_GAP_THRESHOLD_SEC = 8.5;
 
 function charWeight(ch: string): number {
   if (/[\s、。・….,!?「」"'()-]/.test(ch)) return 0.25;
@@ -90,7 +92,7 @@ function getCharWeights(chars: readonly string[]): number[] {
 
 function estimateVocalCapSec(text: string): number {
   const weightSum = getCharWeights(Array.from(text)).reduce((a, b) => a + b, 0);
-  return Math.min(5.5, Math.max(2.6, weightSum * 0.45));
+  return Math.min(10.5, Math.max(2.6, weightSum * 0.45));
 }
 
 function buildTokensForLine(
@@ -191,6 +193,14 @@ function buildInstrumentalSection(
   };
 }
 
+function isChordAtLineStart(evt: TimelineChordEvent, lineStart: number): boolean {
+  if (evt.start >= lineStart - LINE_LEAD_TOLERANCE_SEC) return true;
+  return (
+    evt.start >= lineStart - DOWNBEAT_RING_LEAD_SEC &&
+    evt.end > lineStart + DOWNBEAT_RING_MIN_OVERLAP_SEC
+  );
+}
+
 export function pairLyricsWithTimeline(
   lrcLines: readonly LrcLine[],
   timeline: readonly TimelineChordEvent[],
@@ -206,11 +216,11 @@ export function pairLyricsWithTimeline(
   const sections: SongSection[] = [];
   const usedIndices = new Set<number>();
 
-  // 1. Intro chords before the first lyric line (with tight lead tolerance)
+  // 1. Intro chords before the first lyric line (leave downbeat-ringing chords for line 1)
   const firstLyricStart = shifted[0].time;
   const introChords: TimelineChordEvent[] = [];
   timeline.forEach((evt, idx) => {
-    if (evt.start < firstLyricStart - LINE_LEAD_TOLERANCE_SEC) {
+    if (!isChordAtLineStart(evt, firstLyricStart) && evt.start < firstLyricStart) {
       introChords.push(evt);
       usedIndices.add(idx);
     }
@@ -237,14 +247,15 @@ export function pairLyricsWithTimeline(
 
     if (isLastLine) {
       lineEnd = vocalCapEnd;
-    } else if (gap > INTERLUDE_GAP_THRESHOLD_SEC) {
+    } else if (gap > INTERLUDE_GAP_THRESHOLD_SEC && rawNext - vocalCapEnd > 2.0) {
       const candidateInterlude = timeline.filter(
         (evt, idx) =>
           !usedIndices.has(idx) &&
           evt.start >= vocalCapEnd - LINE_TAIL_TOLERANCE_SEC &&
-          evt.start < rawNext - LINE_LEAD_TOLERANCE_SEC,
+          !isChordAtLineStart(evt, rawNext) &&
+          evt.start < rawNext,
       );
-      if (gap > 7 || candidateInterlude.length >= 2) {
+      if (gap > 12 || candidateInterlude.length >= 3) {
         lineEnd = vocalCapEnd;
         pendingInterludeChords = candidateInterlude;
       }
@@ -254,7 +265,7 @@ export function pairLyricsWithTimeline(
     timeline.forEach((evt, idx) => {
       if (usedIndices.has(idx)) return;
       if (
-        evt.start >= lineStart - LINE_LEAD_TOLERANCE_SEC &&
+        isChordAtLineStart(evt, lineStart) &&
         evt.start < lineEnd - LINE_TAIL_TOLERANCE_SEC
       ) {
         lineChords.push(evt);
@@ -274,7 +285,8 @@ export function pairLyricsWithTimeline(
         if (usedIndices.has(idx)) return;
         if (
           evt.start >= lineEnd - LINE_TAIL_TOLERANCE_SEC &&
-          evt.start < rawNext - LINE_LEAD_TOLERANCE_SEC
+          !isChordAtLineStart(evt, rawNext) &&
+          evt.start < rawNext
         ) {
           interludeChords.push(evt);
           usedIndices.add(idx);
