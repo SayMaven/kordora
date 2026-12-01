@@ -273,6 +273,15 @@
   column-gap: 4px;
   line-height: 1.5;
   font-size: 15px;
+  padding: 6px 10px;
+  border-left: 3px solid transparent;
+  border-radius: var(--r-sm);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.lyricLineActive {
+  background: var(--c-panel);
+  border-left-color: var(--c-accent);
 }
 
 .token {
@@ -283,23 +292,41 @@
 
 .chordBtn {
   background: none;
-  border: none;
-  padding: 0 3px 1px 0;
+  border: 1px solid transparent;
+  padding: 3px 5px;
   font-family: var(--f-mono);
   font-size: 13px;
   font-weight: 700;
   color: var(--c-accent);
-  border-radius: 3px;
+  border-radius: var(--r-sm);
   text-align: left;
   min-height: 18px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
+  transition: background 120ms ease, border-color 120ms ease;
 }
 
 .chordBtn:hover {
   background: var(--c-accent-soft);
+}
+
+.chordBtnActive {
+  background: var(--c-accent-soft);
+  border-color: var(--c-accent);
+}
+
+.chordBtnHeader {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.chordBtnTime {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--c-muted);
 }
 
 .lyricText {
@@ -330,7 +357,7 @@
   right: 24px;
   bottom: 78px;
   z-index: 30;
-  width: 268px;
+  width: 296px;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
   border-radius: var(--r-lg);
@@ -339,6 +366,37 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.popoverEditGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--c-border);
+}
+
+.popoverActionRow {
+  display: flex;
+  gap: 6px;
+}
+
+.popoverBtnCompact {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+  justify-content: center;
+}
+
+.dangerBtn {
+  background: transparent;
+  color: oklch(0.55 0.2 25);
+  border: 1px solid oklch(0.55 0.2 25 / 0.45);
+}
+
+.dangerBtn:hover {
+  background: oklch(0.55 0.2 25 / 0.1);
 }
 
 .bottomBar {

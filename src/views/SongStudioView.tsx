@@ -7,20 +7,29 @@ import {
   Download,
   Edit3,
   Eye,
+  GitMerge,
   Grid,
   Languages,
   Maximize2,
   Minimize2,
   Pause,
   Play,
+  Plus,
   Repeat,
   Sparkles,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
 import { playMetronomeClick, strumMidiNotes } from '../audio/webAudioEngine';
 import { ChordDiagramSvg } from '../components/ChordDiagramSvg';
 import { pairLyricsWithTimeline, parseLrc } from '../domain/lrcSync';
+import {
+  deleteTimelineChord,
+  insertTimelineChordAfter,
+  mergeTimelineChord,
+  replaceTimelineChord,
+} from '../domain/timelineEdit';
 import {
   buildChord,
   findVoicings,
@@ -295,6 +304,19 @@ export function SongStudioView({
       ? displayedSong.timeline[activeTimelineIdx + 1]
       : null;
 
+  const isTokenActive = (tokStart?: number): boolean => {
+    if (tokStart === undefined || !currentEvt) return false;
+    return Math.abs(tokStart - currentEvt.start) < 0.05;
+  };
+
+  const findTimelineIndexByStart = (startSec?: number): number | null => {
+    if (startSec === undefined || !displayedSong) return null;
+    const idx = displayedSong.timeline.findIndex(
+      (evt) => Math.abs(evt.start - startSec) < 0.05,
+    );
+    return idx >= 0 ? idx : null;
+  };
+
   const handleSelectChord = (symbol: string, timelineIndex: number | null = null) => {
     setSelectedChord(symbol);
     setSelectedTimelineIdx(timelineIndex);
@@ -304,17 +326,51 @@ export function SongStudioView({
     if (built) strumMidiNotes(built.midiNotes);
   };
 
+  const syncSelectionAfterEdit = (
+    updatedTimeline: KordoraSong['timeline'],
+    nextIdx: number | null,
+  ) => {
+    if (nextIdx === null || nextIdx < 0 || nextIdx >= updatedTimeline.length) {
+      setSelectedChord(null);
+      setSelectedTimelineIdx(null);
+      return;
+    }
+    const shownNext = formatShownChord(
+      transposeChordSymbol(updatedTimeline[nextIdx].chord, netShift),
+    );
+    setSelectedTimelineIdx(nextIdx);
+    setSelectedChord(shownNext);
+    setQuickEditChord(shownNext);
+  };
+
   const handleApplyTimelineQuickEdit = async () => {
     if (selectedTimelineIdx === null || !quickEditChord.trim()) return;
-    // Convert displayed chord back into sounding chord before persisting
     const soundingReplacement = transposeChordSymbol(quickEditChord.trim(), -netShift);
-    const updatedTimeline = song.timeline.map((evt, idx) =>
-      idx === selectedTimelineIdx
-        ? { ...evt, chord: soundingReplacement, isUserEdited: true, confidence: 1 }
-        : evt,
-    );
-    await onSaveSongEdit(songId, { ...song, timeline: updatedTimeline });
+    const res = replaceTimelineChord(song.timeline, selectedTimelineIdx, soundingReplacement);
+    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
     setSelectedChord(quickEditChord.trim());
+  };
+
+  const handleDeleteTimelineSegment = async () => {
+    if (selectedTimelineIdx === null) return;
+    const res = deleteTimelineChord(song.timeline, selectedTimelineIdx);
+    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
+  };
+
+  const handleMergeTimelineSegment = async (direction: 'prev' | 'next') => {
+    if (selectedTimelineIdx === null) return;
+    const res = mergeTimelineChord(song.timeline, selectedTimelineIdx, direction);
+    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
+  };
+
+  const handleInsertTimelineSegment = async () => {
+    if (selectedTimelineIdx === null || !quickEditChord.trim()) return;
+    const soundingInsert = transposeChordSymbol(quickEditChord.trim(), -netShift);
+    const res = insertTimelineChordAfter(song.timeline, selectedTimelineIdx, soundingInsert);
+    await onSaveSongEdit(songId, { ...song, timeline: res.timeline });
+    syncSelectionAfterEdit(res.timeline, res.nextSelectedIdx);
   };
 
   const handleSaveEditor = async () => {
@@ -692,6 +748,15 @@ export function SongStudioView({
                   )}
                 </div>
               )}
+
+              <button
+                type="button"
+                className={`${styles.toggleBtn} ${autoFollow ? styles.toggleBtnActive : ''}`}
+                style={{ height: 28, fontSize: 11 }}
+                onClick={() => setAutoFollow((v) => !v)}
+              >
+                Auto-Follow: {autoFollow ? 'ON' : 'OFF'}
+              </button>
             </div>
           )}
 
@@ -789,56 +854,84 @@ export function SongStudioView({
                         .filter((t) => t.chord)
                         .map((t, tIdx) => {
                           const shown = formatShownChord(t.chord!);
+                          const active = isTokenActive(t.start);
                           return (
                             <button
                               key={`${lIdx}-${tIdx}`}
+                              ref={active ? activeCardRef : undefined}
                               type="button"
-                              className={styles.ufretCard}
-                              onClick={() => handleSelectChord(shown)}
+                              className={`${styles.ufretCard} ${active ? styles.ufretCardActive : ''}`}
+                              onClick={() => {
+                                if (t.start !== undefined && audioRef.current) {
+                                  audioRef.current.currentTime = t.start;
+                                  setAudioTime(t.start);
+                                }
+                                handleSelectChord(shown, findTimelineIndexByStart(t.start));
+                              }}
                             >
                               <span className={styles.ufretChordTitle}>{shown}</span>
                               {showDiagrams && renderInlineDiagram(shown)}
+                              {t.start !== undefined && (
+                                <span className={styles.chordBtnTime}>
+                                  {formatTimeSec(t.start)}
+                                </span>
+                              )}
                             </button>
                           );
                         }),
                     )}
                   </div>
                 ) : (
-                  section.lines.map((line, lineIdx) => (
-                    <div key={lineIdx} className={styles.lyricLine}>
-                      {line.tokens.map((tok, tokIdx) => {
-                        const shown = tok.chord ? formatShownChord(tok.chord) : undefined;
-                        if (chordsOnly && !shown) return null;
-                        return (
-                          <span key={tokIdx} className={styles.token}>
-                            {shown ? (
-                              <button
-                                type="button"
-                                className={styles.chordBtn}
-                                onClick={() => {
-                                  if (tok.start !== undefined && audioRef.current) {
-                                    audioRef.current.currentTime = tok.start;
-                                    setAudioTime(tok.start);
-                                  }
-                                  handleSelectChord(shown);
-                                }}
-                              >
-                                <span>{shown}</span>
-                                {showDiagrams && renderInlineDiagram(shown)}
-                              </button>
-                            ) : (
-                              <span className={styles.chordBtn} aria-hidden="true">
-                                {' '}
-                              </span>
-                            )}
-                            {!chordsOnly && (
-                              <span className={styles.lyricText}>{tok.lyric}</span>
-                            )}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  ))
+                  section.lines.map((line, lineIdx) => {
+                    const lineActive = line.tokens.some((t) => isTokenActive(t.start));
+                    return (
+                      <div
+                        key={lineIdx}
+                        className={`${styles.lyricLine} ${lineActive ? styles.lyricLineActive : ''}`}
+                      >
+                        {line.tokens.map((tok, tokIdx) => {
+                          const shown = tok.chord ? formatShownChord(tok.chord) : undefined;
+                          if (chordsOnly && !shown) return null;
+                          const tokActive = isTokenActive(tok.start);
+                          return (
+                            <span key={tokIdx} className={styles.token}>
+                              {shown ? (
+                                <button
+                                  type="button"
+                                  ref={tokActive ? activeCardRef : undefined}
+                                  className={`${styles.chordBtn} ${tokActive ? styles.chordBtnActive : ''}`}
+                                  onClick={() => {
+                                    if (tok.start !== undefined && audioRef.current) {
+                                      audioRef.current.currentTime = tok.start;
+                                      setAudioTime(tok.start);
+                                    }
+                                    handleSelectChord(shown, findTimelineIndexByStart(tok.start));
+                                  }}
+                                >
+                                  <span className={styles.chordBtnHeader}>
+                                    <span>{shown}</span>
+                                    {tok.start !== undefined && (
+                                      <span className={styles.chordBtnTime}>
+                                        {formatTimeSec(tok.start)}
+                                      </span>
+                                    )}
+                                  </span>
+                                  {showDiagrams && renderInlineDiagram(shown)}
+                                </button>
+                              ) : (
+                                <span className={styles.chordBtn} aria-hidden="true">
+                                  {' '}
+                                </span>
+                              )}
+                              {!chordsOnly && (
+                                <span className={styles.lyricText}>{tok.lyric}</span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    );
+                  })
                 )}
               </section>
             ))
@@ -877,31 +970,72 @@ export function SongStudioView({
           </div>
 
           {selectedTimelineIdx !== null && (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input
-                type="text"
-                value={quickEditChord}
-                onChange={(e) => setQuickEditChord(e.target.value)}
-                aria-label="Koreksi chord segmen"
-                style={{
-                  flex: 1,
-                  height: 30,
-                  padding: '0 8px',
-                  borderRadius: 'var(--r-sm)',
-                  border: '1px solid var(--c-border)',
-                  background: 'var(--c-canvas)',
-                  fontFamily: 'var(--f-mono)',
-                  fontSize: 12,
-                }}
-              />
-              <button
-                type="button"
-                className={styles.toggleBtn}
-                style={{ height: 30 }}
-                onClick={handleApplyTimelineQuickEdit}
-              >
-                Koreksi
-              </button>
+            <div className={styles.popoverEditGroup}>
+              <div className={styles.popoverActionRow}>
+                <input
+                  type="text"
+                  value={quickEditChord}
+                  onChange={(e) => setQuickEditChord(e.target.value)}
+                  aria-label="Koreksi chord segmen"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: 28,
+                    padding: '0 8px',
+                    borderRadius: 'var(--r-sm)',
+                    border: '1px solid var(--c-border)',
+                    background: 'var(--c-canvas)',
+                    fontFamily: 'var(--f-mono)',
+                    fontSize: 12,
+                  }}
+                />
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact}`}
+                  style={{ flex: '0 0 auto' }}
+                  onClick={handleApplyTimelineQuickEdit}
+                  title="Ganti chord pada segmen ini"
+                >
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact}`}
+                  style={{ flex: '0 0 auto' }}
+                  onClick={handleInsertTimelineSegment}
+                  title="Tambahkan chord baru setelah segmen ini (bagi dua durasi)"
+                >
+                  <Plus size={12} /> Tambah
+                </button>
+              </div>
+              <div className={styles.popoverActionRow}>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact}`}
+                  disabled={selectedTimelineIdx <= 0}
+                  onClick={() => handleMergeTimelineSegment('prev')}
+                  title="Gabungkan durasi segmen ini ke chord sebelumnya"
+                >
+                  <GitMerge size={12} /> Merge ←
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact}`}
+                  disabled={selectedTimelineIdx >= song.timeline.length - 1}
+                  onClick={() => handleMergeTimelineSegment('next')}
+                  title="Gabungkan chord berikutnya ke segmen ini"
+                >
+                  <GitMerge size={12} /> Merge →
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.toggleBtn} ${styles.popoverBtnCompact} ${styles.dangerBtn}`}
+                  onClick={handleDeleteTimelineSegment}
+                  title="Hapus segmen chord ini dari timeline"
+                >
+                  <Trash2 size={12} /> Hapus
+                </button>
+              </div>
             </div>
           )}
 

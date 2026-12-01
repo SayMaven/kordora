@@ -53,6 +53,27 @@ export function parseLrc(rawLrc: string): LrcLine[] {
   return result;
 }
 
+const LINE_LEAD_TOLERANCE_SEC = 0.22;
+const LINE_TAIL_TOLERANCE_SEC = 0.15;
+const INTERLUDE_GAP_THRESHOLD_SEC = 4.5;
+
+function charWeight(ch: string): number {
+  if (/[\s、。・….,!?「」"'()-]/.test(ch)) return 0.25;
+  if (/[ぁぃぅぇぉゃゅょっゎァィゥェォャュョッヮー]/.test(ch)) return 0.5;
+  if (/[\u4e00-\u9faf\u3400-\u4dbf]/.test(ch)) return 2.0;
+  if (/[\u3040-\u30ff]/.test(ch)) return 1.0;
+  return 0.65;
+}
+
+function getCharWeights(chars: readonly string[]): number[] {
+  return chars.map(charWeight);
+}
+
+function estimateVocalCapSec(text: string): number {
+  const weightSum = getCharWeights(Array.from(text)).reduce((a, b) => a + b, 0);
+  return Math.min(5.5, Math.max(2.6, weightSum * 0.45));
+}
+
 function buildTokensForLine(
   text: string,
   lineStart: number,
@@ -63,18 +84,28 @@ function buildTokensForLine(
     return [{ lyric: text }];
   }
 
-  const span = Math.max(0.5, lineEnd - lineStart);
   const chars = Array.from(text);
   const totalChars = Math.max(1, chars.length);
+  const weights = getCharWeights(chars);
+  const cumulativeWeights: number[] = [];
+  let totalWeight = 0;
+  for (const w of weights) {
+    totalWeight += w;
+    cumulativeWeights.push(totalWeight);
+  }
+  totalWeight = Math.max(0.5, totalWeight);
 
-  // Map each chord to a character index proportionally
-  const placements = chords.map((evt, idx) => {
-    const ratio = Math.min(0.95, Math.max(0, (evt.start - lineStart) / span));
-    let charIdx = Math.floor(ratio * totalChars);
-    if (idx > 0) {
-      // Ensure monotonically increasing split positions
-      charIdx = Math.max(charIdx, 0);
-    }
+  const rawSpan = Math.max(0.5, lineEnd - lineStart);
+  const lastChordOffset = Math.max(0, chords[chords.length - 1].start - lineStart);
+  const estimatedVocalSpan = Math.max(2.0, totalWeight * 0.42);
+  const span = Math.min(rawSpan, Math.max(estimatedVocalSpan, lastChordOffset + 0.45));
+
+  // Map each chord to a character index using mora/character-weighted timeline
+  const placements = chords.map((evt) => {
+    const ratio = Math.min(0.98, Math.max(0, (evt.start - lineStart) / span));
+    const targetWeight = ratio * totalWeight;
+    let charIdx = cumulativeWeights.findIndex((cw) => cw >= targetWeight);
+    if (charIdx < 0) charIdx = totalChars - 1;
     return { charIdx, chord: evt.chord, start: evt.start };
   });
 
@@ -156,11 +187,11 @@ export function pairLyricsWithTimeline(
   const sections: SongSection[] = [];
   const usedIndices = new Set<number>();
 
-  // 1. Intro chords before the first lyric line (with 0.6s tolerance)
+  // 1. Intro chords before the first lyric line (with tight lead tolerance)
   const firstLyricStart = shifted[0].time;
   const introChords: TimelineChordEvent[] = [];
   timeline.forEach((evt, idx) => {
-    if (evt.start < firstLyricStart - 0.6) {
+    if (evt.start < firstLyricStart - LINE_LEAD_TOLERANCE_SEC) {
       introChords.push(evt);
       usedIndices.add(idx);
     }
@@ -169,23 +200,44 @@ export function pairLyricsWithTimeline(
     sections.push(buildInstrumentalSection('Intro', introChords));
   }
 
-  // 2. Pair lyric lines and split sections on instrumental breaks (> 7s gap)
+  // 2. Pair lyric lines and split sections on instrumental breaks
   let sectionNum = 1;
   let currentLines: SongSectionLine[] = [];
 
   for (let i = 0; i < shifted.length; i++) {
     const lineStart = shifted[i].time;
-    const rawNext =
-      i + 1 < shifted.length
-        ? shifted[i + 1].time
-        : (timeline[timeline.length - 1]?.end ?? lineStart + 6);
+    const isLastLine = i + 1 >= shifted.length;
+    const rawNext = !isLastLine
+      ? shifted[i + 1].time
+      : (timeline[timeline.length - 1]?.end ?? lineStart + 6);
     const gap = rawNext - lineStart;
-    const lineEnd = gap > 7 ? lineStart + 5.5 : rawNext;
+    const vocalCapEnd = Math.min(rawNext, lineStart + estimateVocalCapSec(shifted[i].text));
+
+    let lineEnd = rawNext;
+    let pendingInterludeChords: TimelineChordEvent[] = [];
+
+    if (isLastLine) {
+      lineEnd = vocalCapEnd;
+    } else if (gap > INTERLUDE_GAP_THRESHOLD_SEC) {
+      const candidateInterlude = timeline.filter(
+        (evt, idx) =>
+          !usedIndices.has(idx) &&
+          evt.start >= vocalCapEnd - LINE_TAIL_TOLERANCE_SEC &&
+          evt.start < rawNext - LINE_LEAD_TOLERANCE_SEC,
+      );
+      if (gap > 7 || candidateInterlude.length >= 2) {
+        lineEnd = vocalCapEnd;
+        pendingInterludeChords = candidateInterlude;
+      }
+    }
 
     const lineChords: TimelineChordEvent[] = [];
     timeline.forEach((evt, idx) => {
       if (usedIndices.has(idx)) return;
-      if (evt.start >= lineStart - 0.6 && evt.start < lineEnd - 0.15) {
+      if (
+        evt.start >= lineStart - LINE_LEAD_TOLERANCE_SEC &&
+        evt.start < lineEnd - LINE_TAIL_TOLERANCE_SEC
+      ) {
         lineChords.push(evt);
         usedIndices.add(idx);
       }
@@ -196,24 +248,27 @@ export function pairLyricsWithTimeline(
       tokens: buildTokensForLine(shifted[i].text, lineStart, lineEnd, lineChords),
     });
 
-    // If there is a long instrumental gap before the next lyric line, flush section + add Interlude
-    if (i + 1 < shifted.length && gap > 7) {
-      sections.push({
-        name: `Section ${sectionNum++}`,
-        instrumental: false,
-        lines: currentLines,
-      });
-      currentLines = [];
-
+    // If there is an instrumental break before the next lyric line, flush section + add Interlude
+    if (!isLastLine && pendingInterludeChords.length > 0) {
       const interludeChords: TimelineChordEvent[] = [];
       timeline.forEach((evt, idx) => {
         if (usedIndices.has(idx)) return;
-        if (evt.start >= lineEnd - 0.15 && evt.start < rawNext - 0.6) {
+        if (
+          evt.start >= lineEnd - LINE_TAIL_TOLERANCE_SEC &&
+          evt.start < rawNext - LINE_LEAD_TOLERANCE_SEC
+        ) {
           interludeChords.push(evt);
           usedIndices.add(idx);
         }
       });
+
       if (interludeChords.length > 0) {
+        sections.push({
+          name: `Section ${sectionNum++}`,
+          instrumental: false,
+          lines: currentLines,
+        });
+        currentLines = [];
         sections.push(buildInstrumentalSection('Interlude', interludeChords));
       }
     }

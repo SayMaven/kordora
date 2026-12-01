@@ -49,4 +49,33 @@ describe('LRC Parser & Chord-Timeline Pairing', () => {
     const shifted = pairLyricsWithTimeline(lines, SAMPLE_TIMELINE, -1000);
     expect(shifted[1].lines[0].start).toBeCloseTo(20.77, 2);
   });
+
+  it('prevents interlude closing chords from bleeding into lyric start and separates outro chords on short final lines', () => {
+    const lrc = parseLrc(`[00:10.00] 奪い合うことに慣れ
+[00:16.00] 人の全て`);
+    const timeline: TimelineChordEvent[] = [
+      { start: 8.5, end: 9.55, chord: 'B', beat: 1, confidence: 0.9 },
+      { start: 10.1, end: 11.4, chord: 'E', beat: 3, confidence: 0.9 },
+      { start: 11.4, end: 12.8, chord: 'F#', beat: 5, confidence: 0.9 },
+      { start: 16.1, end: 17.6, chord: 'F#m', beat: 7, confidence: 0.9 },
+      { start: 19.2, end: 20.5, chord: 'E', beat: 9, confidence: 0.9 },
+      { start: 20.5, end: 21.8, chord: 'F#', beat: 11, confidence: 0.9 },
+      { start: 21.8, end: 24.5, chord: 'B', beat: 13, confidence: 0.9 },
+    ];
+
+    const sections = pairLyricsWithTimeline(lrc, timeline, 0);
+    // 8.5s B stays in Intro instead of bleeding into 10.00s lyric line
+    expect(sections[0].name).toBe('Intro');
+    expect(sections[0].lines[0].tokens.map((t) => t.chord)).toEqual(['B']);
+
+    // Lyric section should have E, F# on line 1, and only F#m on short final line 人の全て
+    const lyricSection = sections[1];
+    expect(lyricSection.lines[0].tokens.map((t) => t.chord).filter(Boolean)).toEqual(['E', 'F#']);
+    expect(lyricSection.lines[1].tokens.map((t) => t.chord).filter(Boolean)).toEqual(['F#m']);
+
+    // Remaining E, F#, B go cleanly to Outro
+    const outro = sections[2];
+    expect(outro.name).toBe('Outro');
+    expect(outro.lines[0].tokens.map((t) => t.chord)).toEqual(['E', 'F#', 'B']);
+  });
 });
