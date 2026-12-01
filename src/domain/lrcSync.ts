@@ -107,6 +107,20 @@ function buildTokensForLine(
 
   const chars = Array.from(text);
   const totalChars = Math.max(1, chars.length);
+  const isWordDelimited =
+    /[A-Za-zÀ-ÖØ-öø-ÿ]/.test(text) &&
+    !/[\u3040-\u30ff\u4e00-\u9fff]/.test(text) &&
+    /\s/.test(text);
+
+  const wordStarts: number[] = [];
+  if (isWordDelimited) {
+    for (let i = 0; i < chars.length; i++) {
+      if (!/\s/.test(chars[i]) && (i === 0 || /\s/.test(chars[i - 1]))) {
+        wordStarts.push(i);
+      }
+    }
+  }
+
   const weights = getCharWeights(chars);
   const cumulativeWeights: number[] = [];
   let totalWeight = 0;
@@ -121,19 +135,39 @@ function buildTokensForLine(
   const estimatedVocalSpan = Math.max(2.0, totalWeight * 0.42);
   const span = Math.min(rawSpan, Math.max(estimatedVocalSpan, lastChordOffset + 0.45));
 
+  const snapToWordStart = (idx: number): number => {
+    if (!isWordDelimited || wordStarts.length === 0) return idx;
+    let best = wordStarts[0];
+    let bestDist = Math.abs(idx - best);
+    for (let k = 1; k < wordStarts.length; k++) {
+      const d = Math.abs(idx - wordStarts[k]);
+      if (d < bestDist) {
+        bestDist = d;
+        best = wordStarts[k];
+      }
+    }
+    return best;
+  };
+
   // Map each chord to a character index using mora/character-weighted timeline
   const placements = chords.map((evt) => {
     const ratio = Math.min(0.98, Math.max(0, (evt.start - lineStart) / span));
     const targetWeight = ratio * totalWeight;
     let charIdx = cumulativeWeights.findIndex((cw) => cw >= targetWeight);
     if (charIdx < 0) charIdx = totalChars - 1;
+    charIdx = snapToWordStart(charIdx);
     return { charIdx, chord: evt.chord, start: evt.start, end: evt.end };
   });
 
-  // Deduplicate exact same charIdx by nudging forward when possible
+  // Deduplicate exact same charIdx by nudging forward to the next word start (or char for CJK)
   for (let i = 1; i < placements.length; i++) {
     if (placements[i].charIdx <= placements[i - 1].charIdx) {
-      placements[i].charIdx = Math.min(totalChars, placements[i - 1].charIdx + 1);
+      if (isWordDelimited) {
+        const nextWord = wordStarts.find((ws) => ws > placements[i - 1].charIdx);
+        placements[i].charIdx = nextWord !== undefined ? nextWord : totalChars;
+      } else {
+        placements[i].charIdx = Math.min(totalChars, placements[i - 1].charIdx + 1);
+      }
     }
   }
 
@@ -275,13 +309,15 @@ export function pairLyricsWithTimeline(
       }
     });
 
-    // Cross-line chord continuation: if a long (>= 2.8s) chord from the previous line/intro
-    // rings > 1.2s into this line before any new chord starts, split it at its musical midpoint.
+    // Cross-line chord continuation: if a long (>= 2.8s) chord from the previous line
+    // rings substantially into this line (>= 1.6s and >= 30% of its total duration) before
+    // any new chord starts, split it at its musical midpoint. Short vocal-pickup tails
+    // (e.g. < 1.6s or < 30% of a long turnaround chord) are NOT repeated onto the new line.
     const carriedEvt = timeline.find(
       (evt) =>
         evt.start < lineStart - LINE_LEAD_TOLERANCE_SEC &&
         evt.end - evt.start >= 2.8 &&
-        evt.end > lineStart + 1.2,
+        evt.end > lineStart + 1.6,
     );
     if (
       carriedEvt &&
@@ -291,17 +327,21 @@ export function pairLyricsWithTimeline(
         lineStart,
         Number(((carriedEvt.start + carriedEvt.end) / 2).toFixed(2)),
       );
-      const prevLine = currentLines[currentLines.length - 1];
-      if (prevLine) {
-        for (let k = prevLine.tokens.length - 1; k >= 0; k--) {
-          const t = prevLine.tokens[k];
-          if (t.chord && t.start !== undefined && Math.abs(t.start - carriedEvt.start) < 0.05) {
-            t.end = splitPoint;
-            break;
+      const remainingDur = carriedEvt.end - splitPoint;
+      const totalDur = carriedEvt.end - carriedEvt.start;
+      if (remainingDur >= 1.6 && remainingDur / totalDur >= 0.3) {
+        const prevLine = currentLines[currentLines.length - 1];
+        if (prevLine) {
+          for (let k = prevLine.tokens.length - 1; k >= 0; k--) {
+            const t = prevLine.tokens[k];
+            if (t.chord && t.start !== undefined && Math.abs(t.start - carriedEvt.start) < 0.05) {
+              t.end = splitPoint;
+              break;
+            }
           }
         }
+        lineChords.unshift({ ...carriedEvt, start: splitPoint });
       }
-      lineChords.unshift({ ...carriedEvt, start: splitPoint });
     }
 
     currentLines.push({

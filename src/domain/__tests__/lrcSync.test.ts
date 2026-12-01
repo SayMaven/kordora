@@ -110,4 +110,54 @@ describe('LRC Parser & Chord-Timeline Pairing', () => {
     expect(line2G?.start).toBe(8.7);
     expect(line2G?.end).toBe(10.6);
   });
+
+  it('snaps Latin lyric splits to word boundaries so words are never torn mid-word', () => {
+    const lrc = parseLrc(`[00:16.06] Aku tak ingin kau menangis bersedih
+[00:23.66] Sudahi air mata darimu`);
+    const timeline: TimelineChordEvent[] = [
+      { start: 16.62, end: 18.77, chord: 'E', beat: 1, confidence: 0.88 },
+      { start: 18.77, end: 19.96, chord: 'G#m', beat: 4, confidence: 0.88 },
+      { start: 19.96, end: 22.10, chord: 'C#m', beat: 6, confidence: 0.88 },
+      { start: 22.10, end: 24.01, chord: 'G#m', beat: 9, confidence: 0.88 },
+      { start: 24.01, end: 26.39, chord: 'A', beat: 11, confidence: 0.88 },
+      { start: 26.39, end: 27.82, chord: 'E', beat: 14, confidence: 0.88 },
+      { start: 27.82, end: 31.87, chord: 'B', beat: 16, confidence: 0.88 },
+    ];
+    const sections = pairLyricsWithTimeline(lrc, timeline, 0);
+    const line1Lyrics = sections[0].lines[0].tokens.map((t) => t.lyric);
+    const line2Lyrics = sections[0].lines[1].tokens.map((t) => t.lyric);
+    // Every token boundary must fall on a space/word start (never inside a word like "Ak" + "u" or "ingi" + "n")
+    expect(line1Lyrics.join('')).toBe('Aku tak ingin kau menangis bersedih');
+    expect(line2Lyrics.join('')).toBe('Sudahi air mata darimu');
+    for (const slice of [...line1Lyrics.slice(0, -1), ...line2Lyrics.slice(0, -1)]) {
+      if (slice.length > 0) {
+        expect(slice.endsWith(' ')).toBe(true);
+      }
+    }
+  });
+
+  it('does not prepend a long turnaround chord tail (<1.6s or <30% remaining) onto the next lyric line', () => {
+    const lrc = parseLrc(`[00:53.98] Dengarkan, dengarkan aku
+[01:05.07] Hanya satu pintaku, untukmu dan hidupmu`);
+    const timeline: TimelineChordEvent[] = [
+      { start: 53.08, end: 54.98, chord: 'C#m', beat: 1, confidence: 0.88 },
+      { start: 54.98, end: 58.80, chord: 'F#m', beat: 3, confidence: 0.88 },
+      { start: 58.80, end: 66.42, chord: 'B', beat: 8, confidence: 0.88 },
+      { start: 66.42, end: 68.33, chord: 'C#m', beat: 18, confidence: 0.88 },
+      { start: 68.33, end: 70.23, chord: 'G#m', beat: 20, confidence: 0.88 },
+      { start: 70.23, end: 72.14, chord: 'A', beat: 23, confidence: 0.88 },
+      { start: 72.14, end: 74.05, chord: 'E', beat: 25, confidence: 0.88 },
+    ];
+    const sections = pairLyricsWithTimeline(lrc, timeline, 0);
+    const chorusLine = sections
+      .flatMap((s) => s.lines)
+      .find((l) => l.tokens.map((t) => t.lyric).join('').includes('Hanya'));
+    expect(chorusLine).toBeDefined();
+    expect(chorusLine!.tokens.map((t) => t.chord).filter(Boolean)).toEqual([
+      'C#m',
+      'G#m',
+      'A',
+      'E',
+    ]);
+  });
 });

@@ -378,12 +378,14 @@ def _merge_consecutive_same(timeline: list[dict]) -> list[dict]:
     return merged
 
 
-def postprocess_btc_timeline(timeline: list[dict], bpm: float) -> list[dict]:
+def postprocess_btc_timeline(
+    timeline: list[dict], bpm: float, phase_sec: float = 0.0
+) -> list[dict]:
     if not timeline:
         return timeline
 
     beat_dur = 60.0 / max(40.0, bpm)
-    hard_min_dur = min(0.50, 0.70 * beat_dur)
+    hard_min_dur = min(0.65, 0.72 * beat_dur)
     sandwich_min_dur = max(0.75, 1.15 * beat_dur)
 
     # 1. Drop leading N.C. silence if followed by real chords
@@ -448,14 +450,36 @@ def postprocess_btc_timeline(timeline: list[dict], bpm: float) -> list[dict]:
                 continue
         collapsed.append(seg)
 
-    # Recompute beat numbers cleanly
+    # 4. Snap segment boundaries to the musical beat grid (full beat, or half-beat for syncopation)
+    # while keeping every segment >= 0.45 * beat_dur so fast passing chords aren't collapsed.
+    min_seg_dur = 0.45 * beat_dur
+    for i in range(len(collapsed) - 1):
+        t_raw = collapsed[i]["end"]
+        k_beat = round((t_raw - phase_sec) / beat_dur)
+        t_beat = phase_sec + k_beat * beat_dur
+        if abs(t_raw - t_beat) <= 0.35 * beat_dur:
+            t_snap = round(t_beat, 2)
+        else:
+            k_half = round((t_raw - phase_sec) / (0.5 * beat_dur))
+            t_snap = round(phase_sec + k_half * (0.5 * beat_dur), 2)
+
+        if (
+            t_snap - collapsed[i]["start"] >= min_seg_dur
+            and collapsed[i + 1]["end"] - t_snap >= min_seg_dur
+        ):
+            collapsed[i]["end"] = t_snap
+            collapsed[i + 1]["start"] = t_snap
+
+    # Recompute beat numbers cleanly relative to beat phase
     for seg in collapsed:
-        seg["beat"] = max(1, int(round(seg["start"] / beat_dur)) + 1)
+        seg["beat"] = max(1, int(round((seg["start"] - phase_sec) / beat_dur)) + 1)
 
     return collapsed
 
 
-def run_btc_transformer(samples: np.ndarray, bpm: float) -> list[dict] | None:
+def run_btc_transformer(
+    samples: np.ndarray, bpm: float, phase_sec: float = 0.0
+) -> list[dict] | None:
     try:
         from transformers import AutoModel
     except ImportError:
@@ -492,7 +516,7 @@ def run_btc_transformer(samples: np.ndarray, bpm: float) -> list[dict] | None:
                     "confidence": 0.88,
                 }
             )
-    return postprocess_btc_timeline(timeline, bpm)
+    return postprocess_btc_timeline(timeline, bpm, phase_sec=phase_sec)
 
 
 def diatonic_chord_set(key_root: int, mode: str) -> set[str]:
@@ -608,7 +632,7 @@ def analyze(audio_path: str, use_demucs: bool = False) -> dict:
     key_root = NOTE_NAMES.index(key_label.rstrip("m"))
 
     emit_progress("btc", 80, "Menjalankan deteksi chord BTC Transformer...")
-    btc_timeline = run_btc_transformer(analysis_samples, bpm)
+    btc_timeline = run_btc_transformer(analysis_samples, bpm, phase_sec=phase_sec)
     if btc_timeline is not None and len(btc_timeline) > 0:
         engine = "demucs+btc-transformer" if demucs_used else "btc-transformer"
         timeline = btc_timeline

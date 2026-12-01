@@ -423,24 +423,131 @@ async fn query_netease_candidates(
     Ok(out)
 }
 
+fn is_generic_artist(artist: &str) -> bool {
+    let trimmed = artist.trim();
+    trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("YouTube")
+        || trimmed.eq_ignore_ascii_case("Audio Lokal")
+        || trimmed.eq_ignore_ascii_case("Menunggu AI Sidecar")
+        || trimmed.eq_ignore_ascii_case("Unknown")
+        || trimmed.eq_ignore_ascii_case("Unknown Artist")
+}
+
+async fn normalize_via_musicbrainz(
+    track_name: &str,
+    artist_name: &str,
+    duration_ms: i64,
+) -> Option<(String, String)> {
+    let track = track_name.trim();
+    if track.is_empty() {
+        return None;
+    }
+    let has_real_artist = !is_generic_artist(artist_name);
+    let mb_query = if has_real_artist {
+        format!(
+            "recording:\"{}\" AND artist:\"{}\"",
+            track.replace('"', ""),
+            artist_name.trim().replace('"', "")
+        )
+    } else {
+        format!("recording:\"{}\"", track.replace('"', ""))
+    };
+
+    let client = build_http_client().ok()?;
+    let resp = client
+        .get("https://musicbrainz.org/ws/2/recording/")
+        .query(&[("query", mb_query.as_str()), ("fmt", "json"), ("limit", "5")])
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+
+    let json: Value = resp.json().await.ok()?;
+    let recordings = json.get("recordings").and_then(|v| v.as_array())?;
+
+    let mut best: Option<(i64, String, String)> = None;
+    for rec in recordings {
+        let score = rec.get("score").and_then(|v| v.as_i64()).unwrap_or(0);
+        if score < 85 {
+            continue;
+        }
+        let Some(rec_title) = rec
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(rec_artist) = rec
+            .get("artist-credit")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|ac| ac.get("name"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+
+        let mut rank = score;
+        if duration_ms > 0
+            && let Some(mb_len) = rec.get("length").and_then(|v| v.as_i64())
+        {
+            let diff_sec = (mb_len - duration_ms).abs() / 1000;
+            if diff_sec <= 5 {
+                rank += 20;
+            } else if diff_sec <= 15 {
+                rank += 10;
+            } else if diff_sec > 30 {
+                rank -= 25;
+            }
+        }
+
+        if best.as_ref().is_none_or(|b| rank > b.0) {
+            best = Some((rank, rec_title.to_string(), rec_artist.to_string()));
+        }
+    }
+
+    best.map(|(_, t, a)| (t, a))
+}
+
 async fn query_qq_candidates(
     track_name: &str,
     artist_name: &str,
 ) -> KordoraResult<Vec<ProviderItem>> {
     let query = [artist_name.trim(), track_name.trim()]
         .into_iter()
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("YouTube"))
+        .filter(|s| !is_generic_artist(s))
         .collect::<Vec<_>>()
         .join(" ");
     if query.is_empty() {
         return Ok(Vec::new());
     }
 
+    let payload = serde_json::json!({
+        "comm": { "ct": "19", "cv": "1859", "uin": "0" },
+        "req": {
+            "method": "DoSearchForQQMusicDesktop",
+            "module": "music.search.SearchCgiService",
+            "param": {
+                "grp": 1,
+                "num_per_page": 4,
+                "page_num": 1,
+                "query": query,
+                "search_type": 0,
+            }
+        }
+    });
+
     let client = build_http_client()?;
     let resp = client
-        .get("https://c.y.qq.com/soso/fcgi-bin/client_search_cp")
+        .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
         .header("Referer", "https://y.qq.com/")
-        .query(&[("p", "1"), ("n", "4"), ("w", query.as_str()), ("format", "json")])
+        .json(&payload)
         .send()
         .await
         .map_err(|e| KordoraError::InvalidInput(format!("QQ Music error: {e}")))?;
@@ -450,16 +557,19 @@ async fn query_qq_candidates(
     }
 
     let json: Value = resp.json().await.unwrap_or(Value::Null);
-    let Some(songs) = json.pointer("/data/song/list").and_then(|v| v.as_array()) else {
+    let Some(songs) = json
+        .pointer("/req/data/body/song/list")
+        .and_then(|v| v.as_array())
+    else {
         return Ok(Vec::new());
     };
 
     let mut out = Vec::new();
     for song in songs.iter().take(4) {
-        let Some(songmid) = song.get("songmid").and_then(|v| v.as_str()) else {
+        let Some(songmid) = song.get("mid").and_then(|v| v.as_str()) else {
             continue;
         };
-        let name = song.get("songname").and_then(|v| v.as_str()).map(str::to_string);
+        let name = song.get("name").and_then(|v| v.as_str()).map(str::to_string);
         let artist = song
             .get("singer")
             .and_then(|v| v.as_array())
@@ -470,7 +580,10 @@ async fn query_qq_candidates(
                     .join(", ")
             })
             .filter(|s| !s.is_empty());
-        let album = song.get("albumname").and_then(|v| v.as_str()).map(str::to_string);
+        let album = song
+            .pointer("/album/name")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
         let duration = song.get("interval").and_then(|v| v.as_f64());
 
         if let Ok(lrc_resp) = client
@@ -561,7 +674,22 @@ pub async fn search_lyrics_candidates(
         ));
     }
 
-    let items = gather_multi_provider_candidates(&track_clean, artist_clean).await;
+    let (eff_track, eff_artist) = if is_generic_artist(artist_clean) {
+        normalize_via_musicbrainz(&track_clean, artist_clean, duration_ms)
+            .await
+            .unwrap_or_else(|| (track_clean.clone(), artist_clean.to_string()))
+    } else {
+        (track_clean.clone(), artist_clean.to_string())
+    };
+
+    let mut items = gather_multi_provider_candidates(&eff_track, &eff_artist).await;
+    if items.is_empty()
+        && !is_generic_artist(artist_clean)
+        && let Some((mb_track, mb_artist)) =
+            normalize_via_musicbrainz(&track_clean, artist_clean, duration_ms).await
+    {
+        items = gather_multi_provider_candidates(&mb_track, &mb_artist).await;
+    }
 
     let target_sec = if duration_ms > 0 {
         duration_ms as f64 / 1000.0
@@ -611,7 +739,22 @@ pub async fn fetch_lyrics_waterfall(
         ));
     }
 
-    let items = gather_multi_provider_candidates(&title_clean, artist).await;
+    let (eff_title, eff_artist) = if is_generic_artist(artist) {
+        normalize_via_musicbrainz(&title_clean, artist, duration_ms)
+            .await
+            .unwrap_or_else(|| (title_clean.clone(), artist.to_string()))
+    } else {
+        (title_clean.clone(), artist.to_string())
+    };
+
+    let mut items = gather_multi_provider_candidates(&eff_title, &eff_artist).await;
+    if items.is_empty()
+        && !is_generic_artist(artist)
+        && let Some((mb_title, mb_artist)) =
+            normalize_via_musicbrainz(&title_clean, artist, duration_ms).await
+    {
+        items = gather_multi_provider_candidates(&mb_title, &mb_artist).await;
+    }
 
     let target_sec = if duration_ms > 0 {
         duration_ms as f64 / 1000.0
