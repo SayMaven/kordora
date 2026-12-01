@@ -91,4 +91,23 @@ describe('LRC Parser & Chord-Timeline Pairing', () => {
       { time: 26.77, text: '涙したあの人に 何を言えばよかったろう' },
     ]);
   });
+
+  it('repeats a long (>=2.6s) chord at the start of the next line when it rings >1.2s across the barline', () => {
+    const lrc = parseLrc(`[00:05.00] 最初のフレーズ
+[00:08.50] 次のフレーズ`);
+    const timeline: TimelineChordEvent[] = [
+      { start: 5.0, end: 6.8, chord: 'C', beat: 1, confidence: 0.9 },
+      { start: 6.8, end: 10.6, chord: 'G', beat: 5, confidence: 0.9 },
+      { start: 10.6, end: 12.5, chord: 'D', beat: 9, confidence: 0.9 },
+    ];
+    const sections = pairLyricsWithTimeline(lrc, timeline, 0);
+    expect(sections[0].lines[0].tokens.map((t) => t.chord).filter(Boolean)).toEqual(['C', 'G']);
+    expect(sections[0].lines[1].tokens.map((t) => t.chord).filter(Boolean)).toEqual(['G', 'D']);
+    // Line 1's G ends at midpoint 8.7 (max(8.5, (6.8+10.6)/2)), and line 2's G spans [8.7, 10.6]
+    const line1G = sections[0].lines[0].tokens.find((t) => t.chord === 'G');
+    const line2G = sections[0].lines[1].tokens.find((t) => t.chord === 'G');
+    expect(line1G?.end).toBe(8.7);
+    expect(line2G?.start).toBe(8.7);
+    expect(line2G?.end).toBe(10.6);
+  });
 });

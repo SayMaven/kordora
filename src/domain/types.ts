@@ -128,6 +128,7 @@ export interface SongLineToken {
   chord?: string;
   lyric: string;
   start?: number;
+  end?: number;
 }
 
 export interface SongSectionLine {

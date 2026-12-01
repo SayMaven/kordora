@@ -127,7 +127,7 @@ function buildTokensForLine(
     const targetWeight = ratio * totalWeight;
     let charIdx = cumulativeWeights.findIndex((cw) => cw >= targetWeight);
     if (charIdx < 0) charIdx = totalChars - 1;
-    return { charIdx, chord: evt.chord, start: evt.start };
+    return { charIdx, chord: evt.chord, start: evt.start, end: evt.end };
   });
 
   // Deduplicate exact same charIdx by nudging forward when possible
@@ -155,6 +155,7 @@ function buildTokensForLine(
       chord: p.chord,
       lyric: lyricSlice,
       start: p.start,
+      end: p.end,
     });
     cursor = sliceEnd;
   }
@@ -179,6 +180,7 @@ function buildInstrumentalSection(
         chord: c.chord,
         lyric: '',
         start: c.start,
+        end: c.end,
       })),
     });
   }
@@ -272,6 +274,35 @@ export function pairLyricsWithTimeline(
         usedIndices.add(idx);
       }
     });
+
+    // Cross-line chord continuation: if a long (>= 2.8s) chord from the previous line/intro
+    // rings > 1.2s into this line before any new chord starts, split it at its musical midpoint.
+    const carriedEvt = timeline.find(
+      (evt) =>
+        evt.start < lineStart - LINE_LEAD_TOLERANCE_SEC &&
+        evt.end - evt.start >= 2.8 &&
+        evt.end > lineStart + 1.2,
+    );
+    if (
+      carriedEvt &&
+      (lineChords.length === 0 || lineChords[0].start > lineStart + 0.6)
+    ) {
+      const splitPoint = Math.max(
+        lineStart,
+        Number(((carriedEvt.start + carriedEvt.end) / 2).toFixed(2)),
+      );
+      const prevLine = currentLines[currentLines.length - 1];
+      if (prevLine) {
+        for (let k = prevLine.tokens.length - 1; k >= 0; k--) {
+          const t = prevLine.tokens[k];
+          if (t.chord && t.start !== undefined && Math.abs(t.start - carriedEvt.start) < 0.05) {
+            t.end = splitPoint;
+            break;
+          }
+        }
+      }
+      lineChords.unshift({ ...carriedEvt, start: splitPoint });
+    }
 
     currentLines.push({
       start: lineStart,

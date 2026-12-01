@@ -396,9 +396,13 @@ export function SongStudioView({
       ? displayedSong.timeline[activeTimelineIdx + 2]
       : null;
 
-  const isTokenActive = (tokStart?: number): boolean => {
-    if (tokStart === undefined || !currentEvt) return false;
-    return Math.abs(tokStart - currentEvt.start) < 0.05;
+  const isTokenActive = (tok: { start?: number; end?: number }): boolean => {
+    if (tok.start === undefined) return false;
+    if (tok.end !== undefined) {
+      return audioTime >= tok.start && audioTime < tok.end;
+    }
+    if (!currentEvt) return false;
+    return Math.abs(tok.start - currentEvt.start) < 0.05;
   };
 
   const isTokenNext = (tokStart?: number): boolean => {
@@ -422,12 +426,27 @@ export function SongStudioView({
     audioPlaying && currentEvt && nextEvt && segRemaining <= Math.min(0.65, beatDurSec),
   );
 
+  const getTokenTiming = (tok: { start?: number; end?: number }) => {
+    if (tok.start === undefined || tok.end === undefined) {
+      return { progress: segProgress, beats: totalSegBeats, activeBeat: activeSegBeat };
+    }
+    const dur = Math.max(0.1, tok.end - tok.start);
+    const progress = Math.min(1, Math.max(0, (audioTime - tok.start) / dur));
+    const beats = Math.min(8, Math.max(1, Math.round(dur / beatDurSec)));
+    const activeBeat = Math.min(beats - 1, Math.floor(progress * beats));
+    return { progress, beats, activeBeat };
+  };
+
   const findTimelineIndexByStart = (startSec?: number): number | null => {
     if (startSec === undefined || !displayedSong) return null;
-    const idx = displayedSong.timeline.findIndex(
+    const exactIdx = displayedSong.timeline.findIndex(
       (evt) => Math.abs(evt.start - startSec) < 0.05,
     );
-    return idx >= 0 ? idx : null;
+    if (exactIdx >= 0) return exactIdx;
+    const containingIdx = displayedSong.timeline.findIndex(
+      (evt) => startSec >= evt.start - 0.05 && startSec < evt.end,
+    );
+    return containingIdx >= 0 ? containingIdx : null;
   };
 
   const handleChangeCapo = (nextCapo: number) => {
@@ -1347,8 +1366,9 @@ export function SongStudioView({
                         .filter((t) => t.chord)
                         .map((t, tIdx) => {
                           const shown = formatShownChord(t.chord!);
-                          const active = isTokenActive(t.start);
+                          const active = isTokenActive(t);
                           const isNext = isNextReady && isTokenNext(t.start);
+                          const tokTiming = active ? getTokenTiming(t) : null;
                           return (
                             <button
                               key={`${lIdx}-${tIdx}`}
@@ -1372,21 +1392,21 @@ export function SongStudioView({
                                   {formatTimeSec(t.start)}
                                 </span>
                               )}
-                              {active && totalSegBeats >= 2 && (
+                              {active && tokTiming && tokTiming.beats >= 2 && (
                                 <span className={styles.beatDots} aria-hidden="true">
-                                  {Array.from({ length: totalSegBeats }).map((_, bIdx) => (
+                                  {Array.from({ length: tokTiming.beats }).map((_, bIdx) => (
                                     <span
                                       key={bIdx}
-                                      className={`${styles.beatDot} ${bIdx === activeSegBeat ? styles.beatDotActive : ''}`}
+                                      className={`${styles.beatDot} ${bIdx === tokTiming.activeBeat ? styles.beatDotActive : ''}`}
                                     />
                                   ))}
                                 </span>
                               )}
-                              {active && (
+                              {active && tokTiming && (
                                 <span className={styles.cardProgressTrack}>
                                   <span
                                     className={styles.cardProgressFill}
-                                    style={{ display: 'block', transform: `scaleX(${segProgress})` }}
+                                    style={{ display: 'block', transform: `scaleX(${tokTiming.progress})` }}
                                   />
                                 </span>
                               )}
@@ -1397,7 +1417,7 @@ export function SongStudioView({
                   </div>
                 ) : (
                   section.lines.map((line, lineIdx) => {
-                    const lineActive = line.tokens.some((t) => isTokenActive(t.start));
+                    const lineActive = line.tokens.some((t) => isTokenActive(t));
                     return (
                       <div
                         key={lineIdx}
@@ -1406,8 +1426,9 @@ export function SongStudioView({
                         {line.tokens.map((tok, tokIdx) => {
                           const shown = tok.chord ? formatShownChord(tok.chord) : undefined;
                           if (chordsOnly && !shown) return null;
-                          const tokActive = isTokenActive(tok.start);
+                          const tokActive = isTokenActive(tok);
                           const tokNext = isNextReady && isTokenNext(tok.start);
+                          const tokTiming = tokActive ? getTokenTiming(tok) : null;
                           return (
                             <span key={tokIdx} className={styles.token}>
                               {shown ? (
@@ -1434,21 +1455,21 @@ export function SongStudioView({
                                     )}
                                   </span>
                                   {showDiagrams && renderInlineDiagram(shown)}
-                                  {tokActive && totalSegBeats >= 2 && (
+                                  {tokActive && tokTiming && tokTiming.beats >= 2 && (
                                     <span className={styles.beatDots} aria-hidden="true">
-                                      {Array.from({ length: totalSegBeats }).map((_, bIdx) => (
+                                      {Array.from({ length: tokTiming.beats }).map((_, bIdx) => (
                                         <span
                                           key={bIdx}
-                                          className={`${styles.beatDot} ${bIdx === activeSegBeat ? styles.beatDotActive : ''}`}
+                                          className={`${styles.beatDot} ${bIdx === tokTiming.activeBeat ? styles.beatDotActive : ''}`}
                                         />
                                       ))}
                                     </span>
                                   )}
-                                  {tokActive && (
+                                  {tokActive && tokTiming && (
                                     <span className={styles.cardProgressTrack}>
                                       <span
                                         className={styles.cardProgressFill}
-                                        style={{ display: 'block', transform: `scaleX(${segProgress})` }}
+                                        style={{ display: 'block', transform: `scaleX(${tokTiming.progress})` }}
                                       />
                                     </span>
                                   )}
