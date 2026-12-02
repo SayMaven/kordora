@@ -11,9 +11,9 @@ interface ChordDiagramSvgProps {
 }
 
 const SIZES = {
-  sm: { width: 92, height: 112 },
-  md: { width: 126, height: 152 },
-  lg: { width: 164, height: 196 },
+  sm: { width: 100, height: 112 },
+  md: { width: 134, height: 152 },
+  lg: { width: 172, height: 196 },
 };
 
 export function ChordDiagramSvg({
@@ -27,7 +27,7 @@ export function ChordDiagramSvg({
   const geom = computeDiagram(frets, { leftHanded, rootPc, tuning });
   const { width, height } = SIZES[size];
 
-  const padLeft = 22;
+  const padLeft = 30;
   const padRight = 14;
   const padTop = 22;
   const padBottom = 14;
@@ -56,7 +56,7 @@ export function ChordDiagramSvg({
           x={padLeft - 6}
           y={padTop + rowStep * 0.65}
           textAnchor="end"
-          fontSize="10"
+          fontSize={geom.startFret >= 10 ? 9 : 10}
           fontFamily="var(--f-mono)"
           fontWeight={600}
           fill="var(--c-muted)"
