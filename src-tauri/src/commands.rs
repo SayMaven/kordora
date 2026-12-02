@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 
@@ -106,16 +106,17 @@ pub async fn import_youtube_song(
     app: AppHandle,
     url: String,
 ) -> KordoraResult<SongRecord> {
-    let media_root: PathBuf = app
+    let app_data_dir = app
         .path()
         .app_data_dir()
-        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?
-        .join("media");
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
 
     let app_clone = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let db = app_clone.state::<Database>();
         let yt_state = app_clone.state::<YoutubeImportState>();
+        let media_root = crate::analyzer::resolve_media_cache_dir(Some(&db), &app_data_dir);
+        let _ = app_clone.asset_protocol_scope().allow_directory(&media_root, true);
         youtube::import_youtube_song(&app_clone, &db, &yt_state, &media_root, &url)
     })
     .await
@@ -390,7 +391,9 @@ pub async fn import_local_audio(
             .filter(|e| !e.is_empty())
             .unwrap_or_else(|| "mp3".to_string());
 
-        let song_dir = app_data_dir.join("media").join(&song_id);
+        let media_root = crate::analyzer::resolve_media_cache_dir(Some(&db), &app_data_dir);
+        let _ = app_clone.asset_protocol_scope().allow_directory(&media_root, true);
+        let song_dir = media_root.join(&song_id);
         std::fs::create_dir_all(&song_dir)?;
         let audio_path = song_dir.join(format!("audio.{ext}"));
         std::fs::write(&audio_path, &bytes)?;
@@ -474,6 +477,7 @@ pub async fn import_local_audio(
 pub struct StorageCacheInfo {
     pub app_data_dir: String,
     pub model_cache_dir: String,
+    pub media_cache_dir: String,
     pub huggingface_bytes: u64,
     pub torch_bytes: u64,
     pub whisper_bytes: u64,
@@ -564,7 +568,7 @@ fn build_storage_cache_info(db: &Database, app_data_dir: &Path) -> StorageCacheI
     let demucs_installed =
         has_non_empty_dir(&hf_hub.join("models--adefossez--HTDemucs").join("snapshots"))
             || has_non_empty_dir(&model_cache_dir.join("torch").join("hub").join("checkpoints"));
-    let media_dir = app_data_dir.join("media");
+    let media_dir = crate::analyzer::resolve_media_cache_dir(Some(db), app_data_dir);
     let media_bytes = dir_size_bytes(&media_dir);
     let stems_bytes = compute_stems_size_bytes(&media_dir);
     let tmp_bytes = dir_size_bytes(&app_data_dir.join("tmp"));
@@ -575,6 +579,7 @@ fn build_storage_cache_info(db: &Database, app_data_dir: &Path) -> StorageCacheI
     StorageCacheInfo {
         app_data_dir: app_data_dir.to_string_lossy().to_string(),
         model_cache_dir: model_cache_dir.to_string_lossy().to_string(),
+        media_cache_dir: media_dir.to_string_lossy().to_string(),
         huggingface_bytes: hf_bytes,
         torch_bytes,
         whisper_bytes,
@@ -670,6 +675,65 @@ pub async fn migrate_model_cache(
 }
 
 #[tauri::command]
+pub async fn migrate_media_cache(
+    app: AppHandle,
+    new_dir: String,
+) -> KordoraResult<StorageCacheInfo> {
+    let trimmed = new_dir.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(KordoraError::InvalidInput(
+            "Lokasi folder media tidak boleh kosong".to_string(),
+        ));
+    }
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    let app_clone = app.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app_clone.state::<Database>();
+        let old_dir = crate::analyzer::resolve_media_cache_dir(Some(&db), &app_data_dir);
+        let target_dir = std::path::PathBuf::from(&trimmed);
+        std::fs::create_dir_all(&target_dir)?;
+
+        if old_dir != target_dir && old_dir.exists() {
+            if let Ok(entries) = std::fs::read_dir(&old_dir) {
+                for entry in entries.flatten() {
+                    let src = entry.path();
+                    let dst = target_dir.join(entry.file_name());
+                    if src.is_dir() {
+                        move_dir_recursive(&src, &dst)?;
+                    } else {
+                        if dst.exists() {
+                            let _ = std::fs::remove_file(&dst);
+                        }
+                        if std::fs::rename(&src, &dst).is_err() {
+                            std::fs::copy(&src, &dst)?;
+                            let _ = std::fs::remove_file(&src);
+                        }
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&old_dir);
+        }
+
+        let _ = db.rewrite_media_paths(&old_dir, &target_dir)?;
+        let default_app_media = app_data_dir.join("media");
+        if default_app_media != old_dir && default_app_media != target_dir {
+            let _ = db.rewrite_media_paths(&default_app_media, &target_dir)?;
+        }
+
+        let json_val = serde_json::to_string(&target_dir.to_string_lossy().to_string())?;
+        db.save_setting("mediaCacheDir", &json_val)?;
+        let _ = app_clone.asset_protocol_scope().allow_directory(&target_dir, true);
+        Ok(build_storage_cache_info(&db, &app_data_dir))
+    })
+    .await
+    .map_err(|e| KordoraError::InvalidInput(format!("Gagal memindahkan folder lagu: {e}")))?
+}
+
+#[tauri::command]
 pub async fn clear_cache_data(
     app: AppHandle,
     target: String,
@@ -697,7 +761,7 @@ pub async fn clear_cache_data(
         }
 
         if target == "stems" || target == "all" {
-            let media_dir = app_data_dir.join("media");
+            let media_dir = crate::analyzer::resolve_media_cache_dir(Some(&db), &app_data_dir);
             if let Ok(entries) = std::fs::read_dir(&media_dir) {
                 for entry in entries.flatten() {
                     let stems = entry.path().join("stems");

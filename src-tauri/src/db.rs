@@ -471,6 +471,81 @@ impl Database {
         )?;
         Ok(())
     }
+
+    pub fn rewrite_media_paths(&self, old_dir: &Path, new_dir: &Path) -> KordoraResult<usize> {
+        let rewrite = |raw: &str| -> Option<String> {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let p = Path::new(trimmed);
+            if let Ok(rel) = p.strip_prefix(old_dir) {
+                return Some(new_dir.join(rel).to_string_lossy().to_string());
+            }
+            let old_norm = old_dir
+                .to_string_lossy()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_lowercase();
+            let raw_norm = trimmed.replace('/', "\\");
+            if raw_norm.len() > old_norm.len()
+                && raw_norm[..old_norm.len()].to_lowercase() == old_norm
+                && (raw_norm.as_bytes()[old_norm.len()] == b'\\')
+            {
+                let rel_part = &raw_norm[old_norm.len() + 1..];
+                return Some(new_dir.join(rel_part).to_string_lossy().to_string());
+            }
+            None
+        };
+
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| KordoraError::InvalidInput("Database mutex poisoned".to_string()))?;
+        let tx = conn.transaction()?;
+        let rows: Vec<(String, String, String, String)> = {
+            let mut stmt =
+                tx.prepare("SELECT id, audio_path, stems_dir, song_json FROM songs")?;
+            let mapped = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            mapped.collect::<Result<Vec<_>, _>>()?
+        };
+
+        let mut updated = 0usize;
+        for (id, audio_path, stems_dir, song_json_str) in rows {
+            let next_audio = rewrite(&audio_path);
+            let next_stems = rewrite(&stems_dir);
+            if next_audio.is_none() && next_stems.is_none() {
+                continue;
+            }
+            let final_audio = next_audio.clone().unwrap_or(audio_path);
+            let final_stems = next_stems.unwrap_or(stems_dir);
+            let mut final_json = song_json_str;
+            if let Some(ref na) = next_audio
+                && let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(&final_json)
+            {
+                if let Some(meta) = parsed.get_mut("meta").and_then(|m| m.as_object_mut()) {
+                    meta.insert("audioPath".to_string(), serde_json::json!(na));
+                }
+                if let Ok(serialized) = serde_json::to_string(&parsed) {
+                    final_json = serialized;
+                }
+            }
+            tx.execute(
+                "UPDATE songs SET audio_path = ?1, stems_dir = ?2, song_json = ?3, updated_at = datetime('now') WHERE id = ?4",
+                params![final_audio, final_stems, final_json, id],
+            )?;
+            updated += 1;
+        }
+        tx.commit()?;
+        Ok(updated)
+    }
 }
 
 fn sanitize_fts_query(raw: &str) -> String {

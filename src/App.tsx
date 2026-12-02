@@ -474,6 +474,14 @@ export function App() {
               onChangeWhisperModel={handleChangeWhisperModel}
               alignLanguage={alignLanguage}
               onChangeAlignLanguage={handleChangeAlignLanguage}
+              onMediaMigrated={async () => {
+                const updatedList = await kordoraApi.listSongs();
+                setSongs(updatedList);
+                if (activeSongId) {
+                  const fresh = await kordoraApi.getSong(activeSongId);
+                  setActiveSong(JSON.parse(fresh.songJson) as KordoraSong);
+                }
+              }}
               onNotify={showToast}
             />
           )}

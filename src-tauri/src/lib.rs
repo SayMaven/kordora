@@ -19,6 +19,9 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir()?;
             let db_path = app_data_dir.join("kordora.db");
             let database = Database::open(&db_path)?;
+            let media_dir = analyzer::resolve_media_cache_dir(Some(&database), &app_data_dir);
+            let _ = std::fs::create_dir_all(&media_dir);
+            let _ = app.asset_protocol_scope().allow_directory(&media_dir, true);
             app.manage(database);
             app.manage(YoutubeImportState::default());
             Ok(())
@@ -49,6 +52,7 @@ pub fn run() {
             commands::import_local_audio,
             commands::get_storage_cache_info,
             commands::migrate_model_cache,
+            commands::migrate_media_cache,
             commands::clear_cache_data,
             commands::open_folder_path,
             commands::download_ai_model,

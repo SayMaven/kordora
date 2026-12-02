@@ -115,6 +115,25 @@ pub fn resolve_model_cache_dir(db: Option<&Database>, app_data_dir: &Path) -> Pa
     app_data_dir.join("models")
 }
 
+pub fn resolve_media_cache_dir(db: Option<&Database>, app_data_dir: &Path) -> PathBuf {
+    if let Some(database) = db
+        && let Ok(entries) = database.get_settings()
+        && let Some(entry) = entries.into_iter().find(|e| e.key == "mediaCacheDir")
+        && let Ok(serde_json::Value::String(custom)) =
+            serde_json::from_str::<serde_json::Value>(&entry.value_json)
+    {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    let preferred_d = PathBuf::from(r"D:\Kordora\media");
+    if preferred_d.exists() {
+        return preferred_d;
+    }
+    app_data_dir.join("media")
+}
+
 pub fn resolve_chord_engine(db: Option<&Database>) -> String {
     if let Some(database) = db
         && let Ok(entries) = database.get_settings()

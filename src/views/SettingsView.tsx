@@ -40,6 +40,7 @@ interface SettingsViewProps {
   onChangeWhisperModel: (model: WhisperModelOption) => void;
   alignLanguage: AlignLanguageOption;
   onChangeAlignLanguage: (lang: AlignLanguageOption) => void;
+  onMediaMigrated?: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -238,11 +239,13 @@ export function SettingsView({
   onChangeWhisperModel,
   alignLanguage,
   onChangeAlignLanguage,
+  onMediaMigrated,
   onNotify,
 }: SettingsViewProps) {
   const [tab, setTab] = useState<SettingsTab>('general');
   const [cacheInfo, setCacheInfo] = useState<StorageCacheInfo | null>(null);
   const [cachePathInput, setCachePathInput] = useState('');
+  const [mediaPathInput, setMediaPathInput] = useState('');
   const [loadingCache, setLoadingCache] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<{ percent: number; message: string } | null>(
@@ -256,7 +259,10 @@ export function SettingsView({
     try {
       const info = await kordoraApi.getStorageCacheInfo();
       setCacheInfo(info);
-      if (info) setCachePathInput(info.modelCacheDir);
+      if (info) {
+        setCachePathInput(info.modelCacheDir);
+        setMediaPathInput(info.mediaCacheDir);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -319,6 +325,24 @@ export function SettingsView({
       setCacheInfo(updated);
       setCachePathInput(updated.modelCacheDir);
       onNotify(`Lokasi folder model dipindahkan ke ${updated.modelCacheDir}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleMigrateMedia = async (targetPath?: string) => {
+    const dest = (targetPath ?? mediaPathInput).trim();
+    if (!dest) return;
+    setBusyKey('migrate-media');
+    setErrorMsg(null);
+    try {
+      const updated = await kordoraApi.migrateMediaCache(dest);
+      setCacheInfo(updated);
+      setMediaPathInput(updated.mediaCacheDir);
+      if (onMediaMigrated) await onMediaMigrated();
+      onNotify(`Lokasi folder lagu & stem dipindahkan ke ${updated.mediaCacheDir}`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -899,6 +923,68 @@ export function SettingsView({
                         </span>
                         <span className={styles.storageSub}>Audio lagu &amp; catatan chord kamu</span>
                       </div>
+                    </div>
+                  </div>
+
+                  <div className={styles.settingRowStack}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Lokasi Penyimpanan Lagu, Audio &amp; Stem</span>
+                      <span className={styles.settingHint}>
+                        Memindahkan seluruh audio lagu dan cache stem Demucs (termasuk trek Tanpa Vokal) ke drive pilihanmu dan memperbarui database otomatis.
+                      </span>
+                    </div>
+                    <div className={styles.btnRow}>
+                      <input
+                        id="media-cache-dir"
+                        type="text"
+                        className={styles.input}
+                        value={mediaPathInput}
+                        onChange={(e) => setMediaPathInput(e.target.value)}
+                        placeholder="D:\Kordora\media"
+                      />
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnPrimary}`}
+                        disabled={busyKey !== null || !mediaPathInput.trim()}
+                        onClick={() => void handleMigrateMedia()}
+                      >
+                        {busyKey === 'migrate-media' ? 'Memindahkan...' : 'Pindah & Simpan'}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        onClick={() => void kordoraApi.openFolderPath(cacheInfo.mediaCacheDir)}
+                      >
+                        <FolderOpen size={14} />
+                        Buka Folder
+                      </button>
+                    </div>
+                    <div className={styles.btnRow}>
+                      <span className={styles.settingHint}>Pilihan cepat:</span>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        disabled={busyKey !== null}
+                        onClick={() => void handleMigrateMedia('D:\\Kordora\\media')}
+                      >
+                        Drive D (D:\Kordora\media)
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        disabled={busyKey !== null}
+                        onClick={() => void handleMigrateMedia('E:\\Kordora\\media')}
+                      >
+                        Drive E (E:\Kordora\media)
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        disabled={busyKey !== null}
+                        onClick={() => void handleMigrateMedia(`${cacheInfo.appDataDir}\\media`)}
+                      >
+                        Bawaan AppData
+                      </button>
                     </div>
                   </div>
 

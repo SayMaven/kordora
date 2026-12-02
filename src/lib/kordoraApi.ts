@@ -142,6 +142,7 @@ export interface InstrumentalTrackResult {
 export interface StorageCacheInfo {
   appDataDir: string;
   modelCacheDir: string;
+  mediaCacheDir: string;
   huggingfaceBytes: number;
   torchBytes: number;
   whisperBytes: number;
@@ -516,6 +517,13 @@ export const kordoraApi = {
       throw new Error('Pengelolaan cache hanya tersedia di aplikasi desktop Tauri.');
     }
     return invoke<StorageCacheInfo>('migrate_model_cache', { newDir });
+  },
+
+  async migrateMediaCache(newDir: string): Promise<StorageCacheInfo> {
+    if (!isTauriRuntime()) {
+      throw new Error('Pengelolaan folder lagu hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<StorageCacheInfo>('migrate_media_cache', { newDir });
   },
 
   async clearCacheData(target: 'models' | 'stems' | 'tmp' | 'all'): Promise<StorageCacheInfo> {
