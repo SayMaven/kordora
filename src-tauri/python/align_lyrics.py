@@ -40,13 +40,32 @@ def clean_line_for_alignment(line: str) -> str:
     return cleaned
 
 
-def detect_language_hint(lines: list[str], explicit_lang: str | None) -> str | None:
+def detect_language_hint(
+    lines: list[str], explicit_lang: str | None, model=None, audio_path: str | None = None
+) -> str:
     if explicit_lang and explicit_lang != "auto":
         return explicit_lang
     sample = " ".join(lines)
     if re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", sample):
         return "ja"
-    return None
+    if model is not None and audio_path is not None:
+        try:
+            import whisper
+
+            audio = whisper.load_audio(audio_path)
+            # Sample around 20s-50s where vocals are likely present (fallback to start if short)
+            sr = whisper.audio.SAMPLE_RATE
+            offset = min(len(audio) // 3, 20 * sr)
+            segment = whisper.pad_or_trim(audio[offset:])
+            mel = whisper.log_mel_spectrogram(segment, n_mels=model.dims.n_mels).to(model.device)
+            _, probs = model.detect_language(mel)
+            if probs:
+                best_lang = max(probs, key=probs.get)
+                if best_lang:
+                    return str(best_lang)
+        except Exception:
+            pass
+    return "id"
 
 
 def align_plain_lyrics(
@@ -54,7 +73,7 @@ def align_plain_lyrics(
     plain_lyrics: str,
     model_name: str = "small",
     language: str | None = None,
-    use_vad: bool = True,
+    use_vad: bool = False,
 ) -> dict:
     try:
         import stable_whisper
@@ -63,7 +82,15 @@ def align_plain_lyrics(
             "Paket 'stable-ts' belum terpasang di Python environment Kordora."
         ) from exc
 
-    raw_lines = [line.strip() for line in plain_lyrics.splitlines() if line.strip()]
+    raw_lines = []
+    for line in plain_lyrics.splitlines():
+        # Strip existing LRC timestamps like [00:16.06] and skip pure metadata tags like [ti:...]
+        stripped = re.sub(r"^\s*(?:\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]\s*)+", "", line).strip()
+        if not stripped:
+            continue
+        if re.match(r"^\[(?:ti|ar|al|by|offset|re|ve|kana)\s*:.*\]$", stripped, re.IGNORECASE):
+            continue
+        raw_lines.append(stripped)
     if not raw_lines:
         raise ValueError("Teks lirik kosong.")
 
@@ -84,8 +111,8 @@ def align_plain_lyrics(
         else stable_whisper.load_model(model_name)
     )
 
-    lang = detect_language_hint(align_lines, language)
-    emit_progress("align", 50, "Menyelaraskan lirik dengan audio...")
+    lang = detect_language_hint(align_lines, language, model=model, audio_path=target_audio)
+    emit_progress("align", 50, f"Menyelaraskan lirik dengan audio (bahasa: {lang})...")
     result = model.align(
         target_audio,
         align_text,
@@ -118,6 +145,10 @@ def align_plain_lyrics(
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
     if len(sys.argv) < 3:
         print(
             json.dumps(
@@ -134,7 +165,7 @@ def main() -> None:
 
     model_name = "small"
     language: str | None = None
-    use_vad = True
+    use_vad = False
 
     args = sys.argv[3:]
     i = 0
@@ -145,6 +176,9 @@ def main() -> None:
         elif args[i] == "--language" and i + 1 < len(args):
             language = args[i + 1]
             i += 2
+        elif args[i] == "--vad":
+            use_vad = True
+            i += 1
         elif args[i] == "--no-vad":
             use_vad = False
             i += 1
@@ -159,7 +193,7 @@ def main() -> None:
             language=language,
             use_vad=use_vad,
         )
-        print(json.dumps(output, ensure_ascii=False))
+        print(json.dumps(output, ensure_ascii=True))
     except Exception as exc:
         print(json.dumps({"error": str(exc)}))
         sys.exit(1)

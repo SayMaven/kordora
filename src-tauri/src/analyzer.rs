@@ -133,6 +133,8 @@ fn run_python_script_with_progress(
     cmd.env("TORCH_HOME", &torch_dir);
     cmd.env("XDG_CACHE_HOME", model_cache_dir);
     cmd.env("KORDORA_CACHE_DIR", model_cache_dir);
+    cmd.env("PYTHONUTF8", "1");
+    cmd.env("PYTHONIOENCODING", "utf-8");
     cmd.arg(&script_path);
     for arg in args {
         cmd.arg(arg);

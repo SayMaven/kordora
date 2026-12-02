@@ -605,7 +605,16 @@ export function SongStudioView({
       song?.meta.artist && song.meta.artist !== 'YouTube' ? song.meta.artist : '';
     setLyricsTrackQuery(initialTitle);
     setLyricsArtistQuery(initialArtist);
-    setManualLrcText(song?.meta.syncedLrc ?? '');
+    const existingPlain =
+      song?.sections
+        .filter((s) => !s.instrumental)
+        .flatMap((s) =>
+          s.lines
+            .map((l) => l.tokens.map((t) => t.lyric).join('').trim())
+            .filter((txt) => txt.length > 0),
+        )
+        .join('\n') ?? '';
+    setManualLrcText(song?.meta.syncedLrc?.trim() ? song.meta.syncedLrc : existingPlain);
     setLyricsSearchError(null);
     setLyricsModalTab('search');
     setLyricsModalOpen(true);
@@ -1884,6 +1893,11 @@ export function SongStudioView({
                       resize: 'vertical',
                     }}
                   />
+                  {lyricsSearchError && (
+                    <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+                      {lyricsSearchError}
+                    </p>
+                  )}
                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                     <button
                       type="button"
@@ -1892,15 +1906,19 @@ export function SongStudioView({
                     >
                       Batal
                     </button>
-                    {manualLrcText.trim().length > 0 && !/\[\d{1,2}:\d{2}/.test(manualLrcText) && (
+                    {manualLrcText.trim().length > 0 && (
                       <button
                         type="button"
                         className={styles.toggleBtn}
                         disabled={aligningLyrics}
                         onClick={() => handleAutoAlignLyrics(manualLrcText)}
-                        title={`Buat timestamp otomatis dari plain lyrics menggunakan stable-ts (${whisperModel})`}
+                        title={`Buat atau perbaiki timestamp otomatis menggunakan stable-ts (${whisperModel})`}
                       >
-                        {aligningLyrics ? 'Auto-Sync AI...' : `Auto-Sync AI (${whisperModel})`}
+                        {aligningLyrics
+                          ? 'Auto-Sync AI...'
+                          : /\[\d{1,2}:\d{2}/.test(manualLrcText)
+                            ? `Sinkron Ulang AI (${whisperModel})`
+                            : `Auto-Sync AI (${whisperModel})`}
                       </button>
                     )}
                     <button
