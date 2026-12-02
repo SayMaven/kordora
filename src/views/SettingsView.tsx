@@ -18,6 +18,7 @@ import { kordoraApi, type StorageCacheInfo } from '../lib/kordoraApi';
 import styles from './SettingsView.module.css';
 
 export type ChordEngineOption = 'btc-transformer' | 'crema-onnx' | 'dsp-fallback';
+export type BtcVocaOption = 'large' | 'small';
 export type WhisperModelOption = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3' | 'turbo';
 export type AlignLanguageOption = 'auto' | 'id' | 'ja' | 'en';
 type SettingsTab = 'general' | 'models' | 'storage';
@@ -31,6 +32,8 @@ interface SettingsViewProps {
   onChangeTuning: (presetId: string) => void;
   chordEngine: ChordEngineOption;
   onChangeChordEngine: (engine: ChordEngineOption) => void;
+  btcVoca: BtcVocaOption;
+  onChangeBtcVoca: (voca: BtcVocaOption) => void;
   defaultUseDemucs: boolean;
   onToggleDefaultDemucs: () => void;
   whisperModel: WhisperModelOption;
@@ -146,6 +149,19 @@ const CHORD_ENGINE_OPTIONS: readonly SelectOption<ChordEngineOption>[] = [
   },
 ];
 
+const BTC_VOCA_OPTIONS: readonly SelectOption<BtcVocaOption>[] = [
+  {
+    value: 'large',
+    label: '170 Chord Lengkap (btc_model_large_voca)',
+    subtitle: 'Mencakup major, minor, 7, maj7, m7, dim, aug, sus2, sus4, 6, m6.',
+  },
+  {
+    value: 'small',
+    label: '25 Chord Dasar — Major & Minor (btc_model)',
+    subtitle: 'Sederhana untuk gitar pemula: hanya chord major & minor dasar tanpa 7th/dim.',
+  },
+];
+
 const WHISPER_MODEL_OPTIONS: {
   value: WhisperModelOption;
   label: string;
@@ -214,6 +230,8 @@ export function SettingsView({
   onChangeTuning,
   chordEngine,
   onChangeChordEngine,
+  btcVoca,
+  onChangeBtcVoca,
   defaultUseDemucs,
   onToggleDefaultDemucs,
   whisperModel,
@@ -501,6 +519,25 @@ export function SettingsView({
                       />
                     </div>
                   </div>
+
+                  {chordEngine === 'btc-transformer' && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>Sub-Model BTC Transformer</span>
+                        <span className={styles.settingHint}>
+                          Pilih antara kosakata 170 chord lengkap atau 25 chord dasar (major/minor).
+                        </span>
+                      </div>
+                      <div className={styles.controlBox}>
+                        <ThemedSelect
+                          id="btc-voca-select"
+                          value={btcVoca}
+                          options={BTC_VOCA_OPTIONS}
+                          onChange={onChangeBtcVoca}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div className={styles.settingRow}>
                     <div className={styles.settingInfo}>

@@ -19,6 +19,7 @@ import { PracticeView } from './views/PracticeView';
 import {
   SettingsView,
   type AlignLanguageOption,
+  type BtcVocaOption,
   type ChordEngineOption,
   type WhisperModelOption,
 } from './views/SettingsView';
@@ -60,6 +61,7 @@ export function App() {
   const [leftHanded, setLeftHanded] = useState(false);
   const [tuningId, setTuningId] = useState('standard');
   const [chordEngine, setChordEngine] = useState<ChordEngineOption>('btc-transformer');
+  const [btcVoca, setBtcVoca] = useState<BtcVocaOption>('large');
   const [defaultUseDemucs, setDefaultUseDemucs] = useState(false);
   const [whisperModel, setWhisperModel] = useState<WhisperModelOption>('small');
   const [alignLanguage, setAlignLanguage] = useState<AlignLanguageOption>('auto');
@@ -125,6 +127,9 @@ export function App() {
               (val === 'btc-transformer' || val === 'crema-onnx' || val === 'dsp-fallback')
             ) {
               setChordEngine(val);
+            }
+            if (entry.key === 'btcVoca' && (val === 'large' || val === 'small')) {
+              setBtcVoca(val);
             }
             if (entry.key === 'defaultUseDemucs' && typeof val === 'boolean') {
               setDefaultUseDemucs(val);
@@ -208,6 +213,16 @@ export function App() {
     setChordEngine(engine);
     void kordoraApi.saveSetting('chordEngine', engine);
     showToast(`Engine chord diatur ke ${engine}`);
+  };
+
+  const handleChangeBtcVoca = (voca: BtcVocaOption) => {
+    setBtcVoca(voca);
+    void kordoraApi.saveSetting('btcVoca', voca);
+    showToast(
+      voca === 'large'
+        ? 'Sub-model BTC: 170 Chord Lengkap (large_voca)'
+        : 'Sub-model BTC: 25 Chord Dasar (Major/Minor)',
+    );
   };
 
   const handleToggleDefaultDemucs = () => {
@@ -451,6 +466,8 @@ export function App() {
               onChangeTuning={handleChangeTuning}
               chordEngine={chordEngine}
               onChangeChordEngine={handleChangeChordEngine}
+              btcVoca={btcVoca}
+              onChangeBtcVoca={handleChangeBtcVoca}
               defaultUseDemucs={defaultUseDemucs}
               onToggleDefaultDemucs={handleToggleDefaultDemucs}
               whisperModel={whisperModel}

@@ -478,15 +478,21 @@ def postprocess_btc_timeline(
 
 
 def run_btc_transformer(
-    samples: np.ndarray, bpm: float, phase_sec: float = 0.0
+    samples: np.ndarray, bpm: float, phase_sec: float = 0.0, large_voca: bool = True
 ) -> list[dict] | None:
     try:
-        from transformers import AutoModel
+        from transformers import AutoConfig, AutoModel
     except ImportError:
         return None
 
+    cfg = AutoConfig.from_pretrained(
+        "puar-playground/btc-chord",
+        trust_remote_code=True,
+        large_voca=large_voca,
+    )
     model = AutoModel.from_pretrained(
         "puar-playground/btc-chord",
+        config=cfg,
         trust_remote_code=True,
     )
     raw_preds = model.predict(samples)
@@ -725,7 +731,10 @@ def run_dsp_fallback(
 
 
 def analyze(
-    audio_path: str, use_demucs: bool = False, preferred_engine: str = "btc-transformer"
+    audio_path: str,
+    use_demucs: bool = False,
+    preferred_engine: str = "btc-transformer",
+    btc_large_voca: bool = True,
 ) -> dict:
     emit_progress("decode", 10, "Mendekode audio...")
     mix_samples = decode_audio_pcm(audio_path, sr=22050)
@@ -755,10 +764,12 @@ def analyze(
     # Urutan engine: BTC Transformer -> CREMA ONNX -> DSP Chroma
     if preferred_engine in ("auto", "btc-transformer"):
         emit_progress("btc", 80, "Menjalankan deteksi chord BTC Transformer...")
-        btc_timeline = run_btc_transformer(analysis_samples, bpm, phase_sec=phase_sec)
+        btc_timeline = run_btc_transformer(
+            analysis_samples, bpm, phase_sec=phase_sec, large_voca=btc_large_voca
+        )
         if btc_timeline is not None and len(btc_timeline) > 0:
             timeline = btc_timeline
-            engine_name = "btc-transformer"
+            engine_name = "btc-transformer" if btc_large_voca else "btc-transformer-25"
 
     if timeline is None and preferred_engine in ("auto", "btc-transformer", "crema-onnx"):
         emit_progress("onnx", 85, "Menjalankan deteksi chord CREMA ONNX...")
@@ -809,12 +820,20 @@ def main():
     audio_path = str(Path(sys.argv[1]))
     use_demucs = "--demucs" in sys.argv[2:]
     preferred_engine = "btc-transformer"
+    btc_large_voca = True
     args = sys.argv[2:]
     for i, a in enumerate(args):
         if a == "--engine" and i + 1 < len(args):
             preferred_engine = args[i + 1]
+        elif a == "--btc-voca" and i + 1 < len(args):
+            btc_large_voca = args[i + 1] != "small"
     try:
-        result = analyze(audio_path, use_demucs=use_demucs, preferred_engine=preferred_engine)
+        result = analyze(
+            audio_path,
+            use_demucs=use_demucs,
+            preferred_engine=preferred_engine,
+            btc_large_voca=btc_large_voca,
+        )
         print(json.dumps(result))
     except Exception as exc:
         print(json.dumps({"error": str(exc)}))

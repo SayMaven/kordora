@@ -125,6 +125,21 @@ pub fn resolve_chord_engine(db: Option<&Database>) -> String {
     "btc-transformer".to_string()
 }
 
+pub fn resolve_btc_voca(db: Option<&Database>) -> String {
+    if let Some(database) = db
+        && let Ok(entries) = database.get_settings()
+        && let Some(entry) = entries.into_iter().find(|e| e.key == "btcVoca")
+        && let Ok(serde_json::Value::String(voca)) =
+            serde_json::from_str::<serde_json::Value>(&entry.value_json)
+    {
+        let trimmed = voca.trim();
+        if trimmed == "small" || trimmed == "large" {
+            return trimmed.to_string();
+        }
+    }
+    "large".to_string()
+}
+
 fn run_python_script_with_progress(
     app: &AppHandle,
     app_data_dir: &Path,
@@ -235,6 +250,7 @@ pub fn run_python_analyzer(
     audio_path: &Path,
     use_demucs: bool,
     preferred_engine: &str,
+    btc_voca: &str,
 ) -> KordoraResult<AudioAnalysisResult> {
     if !audio_path.exists() {
         return Err(KordoraError::NotFound(format!(
@@ -249,6 +265,8 @@ pub fn run_python_analyzer(
         mode_flag,
         "--engine".to_string(),
         preferred_engine.to_string(),
+        "--btc-voca".to_string(),
+        btc_voca.to_string(),
     ];
     let stdout_buf = run_python_script_with_progress(
         app,
@@ -383,6 +401,7 @@ pub fn analyze_and_update_song(
 
     let model_cache_dir = resolve_model_cache_dir(Some(db), app_data_dir);
     let preferred_engine = resolve_chord_engine(Some(db));
+    let btc_voca = resolve_btc_voca(Some(db));
     let analysis = run_python_analyzer(
         app,
         app_data_dir,
@@ -391,6 +410,7 @@ pub fn analyze_and_update_song(
         Path::new(&existing.audio_path),
         use_demucs,
         &preferred_engine,
+        &btc_voca,
     )?;
 
     let mut song_json: serde_json::Value = serde_json::from_str(&existing.song_json)?;
