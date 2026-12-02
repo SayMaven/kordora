@@ -519,6 +519,122 @@ def run_btc_transformer(
     return postprocess_btc_timeline(timeline, bpm, phase_sec=phase_sec)
 
 
+CREMA_ROOTS = ["A", "A#", "B", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#"]
+CREMA_QUALITIES = [
+    "7",
+    "aug",
+    "dim",
+    "dim7",
+    "hdim7",
+    "maj",
+    "maj6",
+    "maj7",
+    "min",
+    "min6",
+    "min7",
+    "minmaj7",
+    "sus2",
+    "sus4",
+]
+CREMA_LABELS = sorted([f"{r}:{q}" for r in CREMA_ROOTS for q in CREMA_QUALITIES] + ["N", "X"])
+CREMA_ONNX_URL = (
+    "https://huggingface.co/thebluescreen/crema-chords-onnx/resolve/main/crema_chords.onnx"
+)
+
+
+def resolve_crema_onnx_path(auto_download: bool = False) -> Path | None:
+    cache_root = os.environ.get("KORDORA_CACHE_DIR")
+    if cache_root:
+        onnx_path = Path(cache_root) / "onnx" / "crema_chords.onnx"
+    else:
+        onnx_path = Path.home() / ".cache" / "kordora" / "onnx" / "crema_chords.onnx"
+    if onnx_path.exists() and onnx_path.stat().st_size > 1_000_000:
+        return onnx_path
+    if not auto_download:
+        return None
+    try:
+        import urllib.request
+
+        onnx_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = onnx_path.with_suffix(".onnx.tmp")
+        urllib.request.urlretrieve(CREMA_ONNX_URL, tmp_path)
+        tmp_path.replace(onnx_path)
+        return onnx_path
+    except Exception:
+        return None
+
+
+def run_crema_onnx(
+    audio_path: str,
+    bpm: float,
+    phase_sec: float = 0.0,
+    harmonic_22k: np.ndarray | None = None,
+    auto_download: bool = False,
+) -> list[dict] | None:
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return None
+
+    model_path = resolve_crema_onnx_path(auto_download=auto_download)
+    if model_path is None:
+        return None
+
+    if harmonic_22k is not None and len(harmonic_22k) > 0:
+        import librosa
+
+        samples_44k = librosa.resample(
+            harmonic_22k.astype(np.float32), orig_sr=22050, target_sr=44100
+        )
+    else:
+        samples_44k = decode_audio_pcm(audio_path, sr=44100)
+
+    if len(samples_44k) < 4096:
+        return None
+
+    max_abs = float(np.max(np.abs(samples_44k)))
+    if max_abs > 1.0:
+        samples_44k = samples_44k / max_abs
+
+    sess = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+    input_name = sess.get_inputs()[0].name
+    outputs = sess.run(None, {input_name: samples_44k.astype(np.float32)[None, :]})
+    chord_probs = outputs[0]  # [T, 170]
+    if chord_probs.ndim != 2 or chord_probs.shape[1] != len(CREMA_LABELS):
+        return None
+
+    frame_dur = 4096.0 / 44100.0
+    beat_dur = 60.0 / max(40.0, bpm)
+    timeline: list[dict] = []
+
+    for t_idx in range(chord_probs.shape[0]):
+        best_idx = int(np.argmax(chord_probs[t_idx]))
+        conf = float(chord_probs[t_idx, best_idx])
+        chord = harte_to_guitar_chord(CREMA_LABELS[best_idx])
+        start = round(t_idx * frame_dur, 2)
+        end = round((t_idx + 1) * frame_dur, 2)
+        if chord == "N.C." and timeline:
+            continue
+        beat_num = max(1, int(round((start - phase_sec) / beat_dur)) + 1)
+        if timeline and timeline[-1]["chord"] == chord:
+            timeline[-1]["end"] = end
+            timeline[-1]["confidence"] = round(
+                (timeline[-1]["confidence"] * 0.8) + (conf * 0.2), 2
+            )
+        else:
+            timeline.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "chord": chord,
+                    "beat": beat_num,
+                    "confidence": round(max(0.35, min(0.95, conf)), 2),
+                }
+            )
+
+    return postprocess_btc_timeline(timeline, bpm, phase_sec=phase_sec)
+
+
 def diatonic_chord_set(key_root: int, mode: str) -> set[str]:
     if mode == "major":
         specs = [(0, ""), (2, "m"), (4, "m"), (5, ""), (7, ""), (7, "7"), (9, "m")]
@@ -608,7 +724,9 @@ def run_dsp_fallback(
     return timeline
 
 
-def analyze(audio_path: str, use_demucs: bool = False) -> dict:
+def analyze(
+    audio_path: str, use_demucs: bool = False, preferred_engine: str = "btc-transformer"
+) -> dict:
     emit_progress("decode", 10, "Mendekode audio...")
     mix_samples = decode_audio_pcm(audio_path, sr=22050)
     duration_sec = len(mix_samples) / 22050.0
@@ -631,11 +749,32 @@ def analyze(audio_path: str, use_demucs: bool = False) -> dict:
     _, key_mode, key_label = detect_key(np.sum(chroma, axis=0))
     key_root = NOTE_NAMES.index(key_label.rstrip("m"))
 
-    emit_progress("btc", 80, "Menjalankan deteksi chord BTC Transformer...")
-    btc_timeline = run_btc_transformer(analysis_samples, bpm, phase_sec=phase_sec)
-    if btc_timeline is not None and len(btc_timeline) > 0:
-        engine = "demucs+btc-transformer" if demucs_used else "btc-transformer"
-        timeline = btc_timeline
+    timeline = None
+    engine_name = "dsp-fallback"
+
+    # Urutan engine: BTC Transformer -> CREMA ONNX -> DSP Chroma
+    if preferred_engine in ("auto", "btc-transformer"):
+        emit_progress("btc", 80, "Menjalankan deteksi chord BTC Transformer...")
+        btc_timeline = run_btc_transformer(analysis_samples, bpm, phase_sec=phase_sec)
+        if btc_timeline is not None and len(btc_timeline) > 0:
+            timeline = btc_timeline
+            engine_name = "btc-transformer"
+
+    if timeline is None and preferred_engine in ("auto", "btc-transformer", "crema-onnx"):
+        emit_progress("onnx", 85, "Menjalankan deteksi chord CREMA ONNX...")
+        crema_timeline = run_crema_onnx(
+            audio_path,
+            bpm,
+            phase_sec=phase_sec,
+            harmonic_22k=harmonic_samples if demucs_used else None,
+            auto_download=(preferred_engine == "crema-onnx"),
+        )
+        if crema_timeline is not None and len(crema_timeline) > 0:
+            timeline = crema_timeline
+            engine_name = "crema-onnx"
+
+    if timeline is not None and len(timeline) > 0:
+        engine = f"demucs+{engine_name}" if demucs_used else engine_name
         key_root, key_mode, key_label = refine_key_from_timeline(
             np.sum(chroma, axis=0), timeline
         )
@@ -659,12 +798,23 @@ def analyze(audio_path: str, use_demucs: bool = False) -> dict:
 
 def main():
     if len(sys.argv) < 2:
-        print(json.dumps({"error": "Usage: analyze_audio.py <audio_path> [--demucs|--no-demucs]"}))
+        print(
+            json.dumps(
+                {
+                    "error": "Usage: analyze_audio.py <audio_path> [--demucs|--no-demucs] [--engine auto|btc-transformer|crema-onnx|dsp-fallback]"
+                }
+            )
+        )
         sys.exit(1)
     audio_path = str(Path(sys.argv[1]))
     use_demucs = "--demucs" in sys.argv[2:]
+    preferred_engine = "btc-transformer"
+    args = sys.argv[2:]
+    for i, a in enumerate(args):
+        if a == "--engine" and i + 1 < len(args):
+            preferred_engine = args[i + 1]
     try:
-        result = analyze(audio_path, use_demucs=use_demucs)
+        result = analyze(audio_path, use_demucs=use_demucs, preferred_engine=preferred_engine)
         print(json.dumps(result))
     except Exception as exc:
         print(json.dumps({"error": str(exc)}))

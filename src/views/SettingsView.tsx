@@ -132,18 +132,17 @@ const CHORD_ENGINE_OPTIONS: readonly SelectOption<ChordEngineOption>[] = [
   {
     value: 'btc-transformer',
     label: 'Analisis AI Presisi — BTC Transformer',
-    subtitle: 'Bi-Directional Transformer · Chord lengkap (major, minor, 7th, maj7, dim) dari audio.',
+    subtitle: 'Urutan otomatis: BTC Transformer → CREMA ONNX → DSP Chroma.',
+  },
+  {
+    value: 'crema-onnx',
+    label: 'Mode Ringan Universal — CREMA ONNX',
+    subtitle: 'Cepat di CPU tanpa PyTorch (fallback ke DSP Chroma).',
   },
   {
     value: 'dsp-fallback',
     label: 'Mode Cepat Offline — DSP Chroma',
     subtitle: 'DSP Chroma + Beat-Synced · Ringan & instan tanpa mengunduh model AI.',
-  },
-  {
-    value: 'crema-onnx',
-    label: 'Mode Ringan Universal — CREMA ONNX (Segera Hadir)',
-    subtitle: 'CREMA ONNX Runtime · Hemat memori untuk perangkat spesifikasi rendah.',
-    disabled: true,
   },
 ];
 
@@ -490,7 +489,7 @@ export function SettingsView({
                         Engine Deteksi Chord
                       </span>
                       <span className={styles.settingHint}>
-                        Pilih BTC Transformer untuk akurasi penuh, DSP Chroma untuk mode offline, atau CREMA ONNX (rencana universal).
+                        Urutan otomatis: BTC Transformer → CREMA ONNX → DSP Chroma.
                       </span>
                     </div>
                     <div className={styles.controlBox}>
@@ -634,7 +633,52 @@ export function SettingsView({
                       </div>
                     </div>
 
-                    {/* 2. Demucs */}
+                    {/* 2. CREMA ONNX */}
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          CREMA ONNX (crema_chords.onnx)
+                          {cacheInfo.cremaInstalled ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} />
+                              Terpasang
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                              Belum Diunduh · ~35 MB
+                            </span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>
+                          Model deteksi chord ringan berbasis ONNX Runtime (cepat di CPU, otomatis jadi cadangan jika BTC tidak tersedia).
+                        </span>
+                      </div>
+                      <div className={styles.btnRow}>
+                        {!cacheInfo.cremaInstalled ? (
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnPrimary}`}
+                            disabled={busyKey !== null}
+                            onClick={() => void handleDownloadModel('crema', 'CREMA ONNX')}
+                          >
+                            <Download size={14} />
+                            {busyKey === 'dl:crema' ? 'Mengunduh...' : 'Unduh'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnSm}`}
+                            disabled={busyKey !== null}
+                            onClick={() => void handleDeleteModel('crema', 'Model CREMA ONNX')}
+                          >
+                            <Trash2 size={13} />
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 3. Demucs */}
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
@@ -797,7 +841,9 @@ export function SettingsView({
                         <span className={styles.storageValue}>
                           {formatBytes(cacheInfo.modelCacheBytes)}
                         </span>
-                        <span className={styles.storageSub}>Whisper · BTC Transformer · Demucs</span>
+                        <span className={styles.storageSub}>
+                          Whisper {formatBytes(cacheInfo.whisperBytes)} · BTC {formatBytes(cacheInfo.huggingfaceBytes)} · ONNX {formatBytes(cacheInfo.onnxBytes)}
+                        </span>
                       </div>
                       <div className={styles.storageCard}>
                         <span className={styles.storageLabel}>Cache Pemisahan Audio</span>
@@ -878,6 +924,56 @@ export function SettingsView({
                       >
                         Bawaan AppData
                       </button>
+                    </div>
+                  </div>
+
+                  <div className={styles.settingRowStack}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Hapus Model AI Terpisah</span>
+                      <span className={styles.settingHint}>
+                        Hapus hanya model tertentu yang tidak lagi kamu gunakan tanpa menyentuh model lainnya.
+                      </span>
+                    </div>
+                    <div className={styles.btnRow}>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={busyKey !== null || !cacheInfo.btcInstalled}
+                        onClick={() => void handleDeleteModel('btc', 'Model BTC Transformer')}
+                      >
+                        <Trash2 size={13} />
+                        Hapus BTC Transformer
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={busyKey !== null || !cacheInfo.cremaInstalled}
+                        onClick={() => void handleDeleteModel('crema', 'Model CREMA ONNX')}
+                      >
+                        <Trash2 size={13} />
+                        Hapus CREMA ONNX ({formatBytes(cacheInfo.onnxBytes)})
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={busyKey !== null || !cacheInfo.demucsInstalled}
+                        onClick={() => void handleDeleteModel('demucs', 'Model Demucs (htdemucs)')}
+                      >
+                        <Trash2 size={13} />
+                        Hapus Demucs
+                      </button>
+                      {cacheInfo.downloadedWhisperModels.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={styles.btn}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDeleteModel(`whisper:${m}`, `Whisper (${m})`)}
+                        >
+                          <Trash2 size={13} />
+                          Hapus Whisper {m}
+                        </button>
+                      ))}
                     </div>
                   </div>
 

@@ -140,12 +140,14 @@ export interface StorageCacheInfo {
   huggingfaceBytes: number;
   torchBytes: number;
   whisperBytes: number;
+  onnxBytes: number;
   modelCacheBytes: number;
   mediaBytes: number;
   stemsBytes: number;
   tmpBytes: number;
   dbBytes: number;
   btcInstalled: boolean;
+  cremaInstalled: boolean;
   demucsInstalled: boolean;
   downloadedWhisperModels: string[];
 }

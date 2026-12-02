@@ -26,6 +26,20 @@ def download_model(model_key: str) -> dict:
         emit_progress("done", 100, "Model Analisis Chord AI siap digunakan.")
         return {"downloaded": model_key}
 
+    if model_key == "crema":
+        import urllib.request
+
+        emit_progress("download", 15, "Mengunduh model CREMA ONNX...")
+        onnx_dir = Path(cache_root) / "onnx" if cache_root else Path.home() / ".cache" / "kordora" / "onnx"
+        onnx_dir.mkdir(parents=True, exist_ok=True)
+        dest = onnx_dir / "crema_chords.onnx"
+        tmp = dest.with_suffix(".onnx.tmp")
+        url = "https://huggingface.co/thebluescreen/crema-chords-onnx/resolve/main/crema_chords.onnx"
+        urllib.request.urlretrieve(url, tmp)
+        tmp.replace(dest)
+        emit_progress("done", 100, "Model CREMA ONNX siap digunakan.")
+        return {"downloaded": model_key}
+
     if model_key == "demucs":
         emit_progress("download", 15, "Mengunduh model Pemisah Instrumen & Vokal...")
         from demucs.pretrained import get_model

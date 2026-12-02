@@ -477,12 +477,14 @@ pub struct StorageCacheInfo {
     pub huggingface_bytes: u64,
     pub torch_bytes: u64,
     pub whisper_bytes: u64,
+    pub onnx_bytes: u64,
     pub model_cache_bytes: u64,
     pub media_bytes: u64,
     pub stems_bytes: u64,
     pub tmp_bytes: u64,
     pub db_bytes: u64,
     pub btc_installed: bool,
+    pub crema_installed: bool,
     pub demucs_installed: bool,
     pub downloaded_whisper_models: Vec<String>,
 }
@@ -553,9 +555,12 @@ fn build_storage_cache_info(db: &Database, app_data_dir: &Path) -> StorageCacheI
     let torch_bytes = dir_size_bytes(&model_cache_dir.join("torch"));
     let whisper_dir = model_cache_dir.join("whisper");
     let whisper_bytes = dir_size_bytes(&whisper_dir);
+    let onnx_dir = model_cache_dir.join("onnx");
+    let onnx_bytes = dir_size_bytes(&onnx_dir);
     let hf_hub = model_cache_dir.join("huggingface").join("hub");
     let btc_installed =
         has_non_empty_dir(&hf_hub.join("models--puar-playground--btc-chord").join("snapshots"));
+    let crema_installed = onnx_dir.join("crema_chords.onnx").exists();
     let demucs_installed =
         has_non_empty_dir(&hf_hub.join("models--adefossez--HTDemucs").join("snapshots"))
             || has_non_empty_dir(&model_cache_dir.join("torch").join("hub").join("checkpoints"));
@@ -573,12 +578,14 @@ fn build_storage_cache_info(db: &Database, app_data_dir: &Path) -> StorageCacheI
         huggingface_bytes: hf_bytes,
         torch_bytes,
         whisper_bytes,
-        model_cache_bytes: hf_bytes + torch_bytes + whisper_bytes,
+        onnx_bytes,
+        model_cache_bytes: hf_bytes + torch_bytes + whisper_bytes + onnx_bytes,
         media_bytes,
         stems_bytes,
         tmp_bytes,
         db_bytes,
         btc_installed,
+        crema_installed,
         demucs_installed,
         downloaded_whisper_models: list_whisper_models(&whisper_dir),
     }
@@ -645,7 +652,7 @@ pub async fn migrate_model_cache(
         std::fs::create_dir_all(&target_dir)?;
 
         if old_dir != target_dir {
-            for sub in ["huggingface", "torch", "whisper"] {
+            for sub in ["huggingface", "torch", "whisper", "onnx"] {
                 let src = old_dir.join(sub);
                 let dst = target_dir.join(sub);
                 if src.exists() {
@@ -679,7 +686,7 @@ pub async fn clear_cache_data(
 
         match target.as_str() {
             "models" | "all" => {
-                for sub in ["huggingface", "torch", "whisper"] {
+                for sub in ["huggingface", "torch", "whisper", "onnx"] {
                     let p = model_cache_dir.join(sub);
                     if p.exists() {
                         let _ = std::fs::remove_dir_all(&p);
@@ -783,6 +790,11 @@ pub async fn delete_ai_model(
 
         if key == "btc" {
             let p = hf_hub.join("models--puar-playground--btc-chord");
+            if p.exists() {
+                let _ = std::fs::remove_dir_all(p);
+            }
+        } else if key == "crema" {
+            let p = model_cache_dir.join("onnx");
             if p.exists() {
                 let _ = std::fs::remove_dir_all(p);
             }
