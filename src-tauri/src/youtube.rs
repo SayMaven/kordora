@@ -79,6 +79,7 @@ struct YtDlpMetadata {
     artist: Option<String>,
     duration: Option<f64>,
     webpage_url: Option<String>,
+    thumbnail: Option<String>,
 }
 
 fn new_command(program: &str) -> Command {
@@ -136,7 +137,7 @@ pub fn resolve_tool_executable(app_data_dir: Option<&Path>, tool: &str) -> (Stri
     (tool.to_string(), "system")
 }
 
-fn new_tool_command(app_data_dir: Option<&Path>, tool: &str) -> Command {
+pub(crate) fn new_tool_command(app_data_dir: Option<&Path>, tool: &str) -> Command {
     let (exe, _) = resolve_tool_executable(app_data_dir, tool);
     let mut cmd = new_command(&exe);
     if let Some(dir) = app_data_dir {
@@ -293,6 +294,111 @@ fn find_downloaded_audio(media_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubePreviewInfo {
+    pub title: String,
+    pub author: String,
+    pub thumbnail_data_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct YoutubeOembedResponse {
+    title: Option<String>,
+    author_name: Option<String>,
+    thumbnail_url: Option<String>,
+}
+
+pub async fn preview_youtube_info(url: &str) -> KordoraResult<YoutubePreviewInfo> {
+    let clean_url = url.trim();
+    if !is_valid_youtube_url(clean_url) {
+        return Err(KordoraError::InvalidInput(
+            "URL harus berasal dari youtube.com atau youtu.be".to_string(),
+        ));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+
+    let oembed_resp = client
+        .get("https://www.youtube.com/oembed")
+        .query(&[("url", clean_url), ("format", "json")])
+        .send()
+        .await
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal mengambil preview YouTube: {e}")))?;
+
+    if !oembed_resp.status().is_success() {
+        return Err(KordoraError::InvalidInput(format!(
+            "Preview YouTube tidak tersedia (HTTP {})",
+            oembed_resp.status()
+        )));
+    }
+
+    let meta: YoutubeOembedResponse = oembed_resp
+        .json()
+        .await
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal membaca preview YouTube: {e}")))?;
+
+    let mut thumbnail_data_url = String::new();
+    if let Some(thumb_url) = meta.thumbnail_url.as_deref()
+        && let Ok(img_resp) = client.get(thumb_url).send().await
+        && img_resp.status().is_success()
+        && let Ok(bytes) = img_resp.bytes().await
+        && bytes.len() > 128
+        && bytes.len() <= 5 * 1024 * 1024
+    {
+        thumbnail_data_url = format!(
+            "data:image/jpeg;base64,{}",
+            crate::commands::encode_base64(&bytes)
+        );
+    }
+
+    Ok(YoutubePreviewInfo {
+        title: meta.title.unwrap_or_default(),
+        author: meta.author_name.unwrap_or_default(),
+        thumbnail_data_url,
+    })
+}
+
+fn download_youtube_thumbnail(url: &str, song_media_dir: &Path) -> String {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return String::new();
+    }
+    let result: Option<String> = tauri::async_runtime::block_on(async {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .ok()?;
+        let resp = client.get(trimmed).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let ext = if ct.contains("webp") || trimmed.to_ascii_lowercase().contains(".webp") {
+            "webp"
+        } else if ct.contains("png") || trimmed.to_ascii_lowercase().contains(".png") {
+            "png"
+        } else {
+            "jpg"
+        };
+        let bytes = resp.bytes().await.ok()?;
+        if bytes.len() < 128 || bytes.len() > 10 * 1024 * 1024 {
+            return None;
+        }
+        let dest = song_media_dir.join(format!("cover.{ext}"));
+        std::fs::write(&dest, &bytes).ok()?;
+        Some(dest.to_string_lossy().to_string())
+    });
+    result.unwrap_or_default()
+}
+
 pub fn import_youtube_song(
     app: &AppHandle,
     db: &Database,
@@ -357,6 +463,12 @@ pub fn import_youtube_song(
 
     let song_media_dir = media_root.join(&song_id);
     std::fs::create_dir_all(&song_media_dir)?;
+
+    let thumbnail_path = meta
+        .thumbnail
+        .as_deref()
+        .map(|u| download_youtube_thumbnail(u, &song_media_dir))
+        .unwrap_or_default();
 
     emit_progress(
         app,
@@ -425,6 +537,7 @@ pub fn import_youtube_song(
             "sourceUrl": source_url,
             "audioPath": audio_path_str,
             "audioHash": audio_hash,
+            "thumbnailPath": thumbnail_path,
         },
         "tempoAndKeyMap": [
             { "startTime": 0, "bpm": 120, "timeSig": "4/4", "key": "C" }
@@ -462,6 +575,7 @@ pub fn import_youtube_song(
         audio_path: audio_path_str,
         audio_hash,
         stems_dir: String::new(),
+        thumbnail_path,
         analysis_status: "pending".to_string(),
         last_analyzed_at: None,
         song_json: serde_json::to_string(&song_json)?,

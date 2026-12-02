@@ -60,6 +60,8 @@ pub fn run() {
             commands::delete_ai_model,
             commands::get_cached_instrumental_track,
             commands::prepare_instrumental_track,
+            commands::read_song_thumbnail,
+            commands::preview_youtube_info,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kordora application");

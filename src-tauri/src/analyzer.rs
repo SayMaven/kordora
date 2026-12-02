@@ -570,6 +570,7 @@ pub fn analyze_and_update_song(
         audio_path: existing.audio_path,
         audio_hash: existing.audio_hash,
         stems_dir,
+        thumbnail_path: existing.thumbnail_path,
         analysis_status: "done".to_string(),
         last_analyzed_at: Some("now".to_string()),
         song_json: serde_json::to_string(&song_json)?,

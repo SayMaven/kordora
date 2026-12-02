@@ -16,6 +16,7 @@ import {
   type MediaToolStatus,
   type SongRecord,
   type SongSummary,
+  type YoutubePreviewInfo,
   type YoutubeProgressEvent,
 } from '../lib/kordoraApi';
 import styles from './LibraryView.module.css';
@@ -68,6 +69,9 @@ export function LibraryView({
   const [ytProgress, setYtProgress] = useState<YoutubeProgressEvent | null>(null);
   const [toolStatus, setToolStatus] = useState<MediaToolStatus | null>(null);
   const [importingYt, setImportingYt] = useState(false);
+  const [ytPreview, setYtPreview] = useState<YoutubePreviewInfo | null>(null);
+  const [ytPreviewLoading, setYtPreviewLoading] = useState(false);
+  const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -79,6 +83,68 @@ export function LibraryView({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const toFetch = songs.filter(
+      (s) => Boolean(s.thumbnailPath) && thumbs[s.id] === undefined,
+    );
+    if (toFetch.length === 0) return;
+
+    void Promise.all(
+      toFetch.map(async (s) => {
+        try {
+          const dataUrl = await kordoraApi.readSongThumbnail(s.id);
+          return [s.id, dataUrl] as const;
+        } catch {
+          return [s.id, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!active) return;
+      setThumbs((prev) => {
+        const next = { ...prev };
+        for (const [id, val] of entries) {
+          next[id] = val;
+        }
+        return next;
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [songs, thumbs]);
+
+  useEffect(() => {
+    const clean = ytUrl.trim();
+    if (importTab !== 'youtube' || !/^https?:\/\/(www\.)?(youtube\.com\/.+|youtu\.be\/.+)/i.test(clean)) {
+      setYtPreview(null);
+      setYtPreviewLoading(false);
+      return;
+    }
+
+    let active = true;
+    setYtPreviewLoading(true);
+    const timer = window.setTimeout(() => {
+      void kordoraApi
+        .previewYoutubeInfo(clean)
+        .then((info) => {
+          if (active) setYtPreview(info);
+        })
+        .catch(() => {
+          if (active) setYtPreview(null);
+        })
+        .finally(() => {
+          if (active) setYtPreviewLoading(false);
+        });
+    }, 450);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [ytUrl, importTab]);
 
   const handleImportSubmit = async () => {
     if (!rawImport.trim()) return;
@@ -190,50 +256,66 @@ export function LibraryView({
                 <span>Belum ada lagu yang cocok dengan pencarianmu.</span>
               </div>
             ) : (
-              songs.map((song) => (
-                <div key={song.id} className={styles.songRow}>
-                  <button
-                    type="button"
-                    className={styles.songMetaBtn}
-                    onClick={() => onOpenSong(song.id)}
-                  >
-                    <span className={styles.songTitle}>{song.title}</span>
-                    <span className={styles.songSub}>
-                      <span>{song.artist || 'Tanpa Artis'}</span>
-                      <span>·</span>
-                      <span className="mono">Key {song.defaultKey}</span>
-                      <span>·</span>
-                      <span className="mono">{Math.round(song.defaultBpm)} BPM</span>
-                      {song.capo > 0 && (
-                        <>
-                          <span>·</span>
-                          <span className="mono">Capo {song.capo}</span>
-                        </>
-                      )}
-                      <span className={styles.badge}>{song.sourceType}</span>
-                    </span>
-                  </button>
-
-                  <div className={styles.row}>
+              songs.map((song) => {
+                const thumbSrc = thumbs[song.id];
+                return (
+                  <div key={song.id} className={styles.songRow}>
                     <button
                       type="button"
-                      className={styles.btnSecondary}
+                      className={styles.songMain}
                       onClick={() => onOpenSong(song.id)}
                     >
-                      <FolderOpen size={14} />
-                      Buka
+                      <span className={styles.songThumb} aria-hidden="true">
+                        {thumbSrc ? (
+                          <img src={thumbSrc} alt="" className={styles.songThumbImg} />
+                        ) : song.sourceType === 'youtube' ? (
+                          <Video size={18} />
+                        ) : song.sourceType === 'local_audio' ? (
+                          <FileAudio size={18} />
+                        ) : (
+                          <FileMusic size={18} />
+                        )}
+                      </span>
+                      <span className={styles.songMetaCol}>
+                        <span className={styles.songTitle}>{song.title}</span>
+                        <span className={styles.songSub}>
+                          <span>{song.artist || 'Tanpa Artis'}</span>
+                          <span>·</span>
+                          <span className="mono">Key {song.defaultKey}</span>
+                          <span>·</span>
+                          <span className="mono">{Math.round(song.defaultBpm)} BPM</span>
+                          {song.capo > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="mono">Capo {song.capo}</span>
+                            </>
+                          )}
+                          <span className={styles.badge}>{song.sourceType}</span>
+                        </span>
+                      </span>
                     </button>
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      onClick={() => onDeleteSong(song.id)}
-                      aria-label={`Hapus ${song.title}`}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+
+                    <div className={styles.row}>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => onOpenSong(song.id)}
+                      >
+                        <FolderOpen size={14} />
+                        Buka
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => onDeleteSong(song.id)}
+                        aria-label={`Hapus ${song.title}`}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </section>
@@ -284,8 +366,8 @@ export function LibraryView({
             {importTab === 'local' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <p className={styles.muted}>
-                  Pilih file audio dari perangkat (MP3, WAV, M4A, FLAC, OGG)
-                  untuk langsung dideteksi chord-nya.
+                  Pilih file audio dari perangkat (MP3, WAV, M4A, FLAC, OGG). Judul, artis,
+                  dan sampul album akan diekstrak otomatis dari metadata jika tersedia.
                 </p>
                 <input
                   type="text"
@@ -373,6 +455,30 @@ export function LibraryView({
                     </button>
                   )}
                 </div>
+
+                {ytPreviewLoading && !ytPreview && (
+                  <p className={styles.muted} style={{ fontSize: 12 }}>
+                    Mengambil preview thumbnail YouTube...
+                  </p>
+                )}
+
+                {ytPreview && (
+                  <div className={styles.previewCard}>
+                    {ytPreview.thumbnailDataUrl && (
+                      <img
+                        src={ytPreview.thumbnailDataUrl}
+                        alt=""
+                        className={styles.previewThumb}
+                      />
+                    )}
+                    <div className={styles.previewMeta}>
+                      <span className={styles.previewTitle}>{ytPreview.title}</span>
+                      {ytPreview.author && (
+                        <span className={styles.previewAuthor}>{ytPreview.author}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {ytProgress && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

@@ -25,6 +25,7 @@ export interface SongSummary {
   durationMs: number;
   sourceType: SongSourceType;
   analysisStatus: AnalysisStatus;
+  thumbnailPath?: string;
   updatedAt: string;
 }
 
@@ -36,6 +37,12 @@ export interface SongRecord extends SongSummary {
   lastAnalyzedAt: string | null;
   songJson: string;
   createdAt: string;
+}
+
+export interface YoutubePreviewInfo {
+  title: string;
+  author: string;
+  thumbnailDataUrl: string;
 }
 
 export interface SaveSongInput {
@@ -52,6 +59,7 @@ export interface SaveSongInput {
   audioPath: string;
   audioHash: string;
   stemsDir: string;
+  thumbnailPath?: string;
   analysisStatus: AnalysisStatus;
   lastAnalyzedAt: string | null;
   songJson: string;
@@ -292,6 +300,7 @@ export const kordoraApi = {
       audioPath: input.audioPath,
       audioHash: input.audioHash,
       stemsDir: input.stemsDir,
+      thumbnailPath: input.thumbnailPath ?? '',
       analysisStatus: input.analysisStatus,
       lastAnalyzedAt: input.lastAnalyzedAt,
       songJson: input.songJson,
@@ -513,6 +522,16 @@ export const kordoraApi = {
       });
     }
     return () => {};
+  },
+
+  async readSongThumbnail(songId: string): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<string | null>('read_song_thumbnail', { songId });
+  },
+
+  async previewYoutubeInfo(url: string): Promise<YoutubePreviewInfo | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<YoutubePreviewInfo>('preview_youtube_info', { url });
   },
 
   async getStorageCacheInfo(): Promise<StorageCacheInfo | null> {

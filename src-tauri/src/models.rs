@@ -22,6 +22,7 @@ pub struct SongSummary {
     pub duration_ms: i64,
     pub source_type: String,
     pub analysis_status: String,
+    pub thumbnail_path: String,
     pub updated_at: String,
 }
 
@@ -41,6 +42,7 @@ pub struct SongRecord {
     pub audio_path: String,
     pub audio_hash: String,
     pub stems_dir: String,
+    pub thumbnail_path: String,
     pub analysis_status: String,
     pub last_analyzed_at: Option<String>,
     pub song_json: String,
@@ -64,6 +66,8 @@ pub struct SaveSongInput {
     pub audio_path: String,
     pub audio_hash: String,
     pub stems_dir: String,
+    #[serde(default)]
+    pub thumbnail_path: String,
     pub analysis_status: String,
     pub last_analyzed_at: Option<String>,
     pub song_json: String,

@@ -306,13 +306,8 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-fn extract_audio_metadata(audio_path: &Path) -> (Option<String>, Option<String>) {
-    let mut cmd = std::process::Command::new("ffprobe");
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+fn extract_audio_metadata(app_data_dir: &Path, audio_path: &Path) -> (Option<String>, Option<String>) {
+    let mut cmd = crate::youtube::new_tool_command(Some(app_data_dir), "ffprobe");
     let Ok(output) = cmd
         .args([
             "-v",
@@ -351,6 +346,36 @@ fn extract_audio_metadata(audio_path: &Path) -> (Option<String>, Option<String>)
     let meta_title = get_tag(&["title"]);
     let meta_artist = get_tag(&["artist", "album_artist", "albumartist", "performer"]);
     (meta_title, meta_artist)
+}
+
+fn extract_audio_cover_art(app_data_dir: &Path, audio_path: &Path, song_dir: &Path) -> String {
+    let dest = song_dir.join("cover.jpg");
+    let mut cmd = crate::youtube::new_tool_command(Some(app_data_dir), "ffmpeg");
+    let Ok(output) = cmd
+        .args(["-y", "-v", "quiet", "-i"])
+        .arg(audio_path)
+        .args([
+            "-an",
+            "-vcodec",
+            "mjpeg",
+            "-vf",
+            "scale='min(360,iw)':-1",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&dest)
+        .output()
+    else {
+        return String::new();
+    };
+    if output.status.success()
+        && dest.is_file()
+        && dest.metadata().map(|m| m.len() > 128).unwrap_or(false)
+    {
+        return dest.to_string_lossy().to_string();
+    }
+    let _ = std::fs::remove_file(&dest);
+    String::new()
 }
 
 #[tauri::command]
@@ -415,7 +440,8 @@ pub async fn import_local_audio(
         let audio_path = song_dir.join(format!("audio.{ext}"));
         std::fs::write(&audio_path, &bytes)?;
 
-        let (meta_title, meta_artist) = extract_audio_metadata(&audio_path);
+        let (meta_title, meta_artist) = extract_audio_metadata(&app_data_dir, &audio_path);
+        let thumbnail_path = extract_audio_cover_art(&app_data_dir, &audio_path, &song_dir);
 
         let stem_title = Path::new(&filename)
             .file_stem()
@@ -446,7 +472,8 @@ pub async fn import_local_audio(
                 "capo": 0,
                 "source": "local_audio",
                 "audioPath": audio_path.to_string_lossy().to_string(),
-                "audioHash": audio_hash
+                "audioHash": audio_hash,
+                "thumbnailPath": thumbnail_path
             },
             "tempoAndKeyMap": [{ "atSec": 0, "bpm": 120, "timeSig": "4/4", "key": "C" }],
             "timeline": [],
@@ -467,6 +494,7 @@ pub async fn import_local_audio(
             audio_path: audio_path.to_string_lossy().to_string(),
             audio_hash,
             stems_dir: String::new(),
+            thumbnail_path,
             analysis_status: "pending".to_string(),
             last_analyzed_at: None,
             song_json: serde_json::to_string(&song_json)?,
@@ -947,4 +975,64 @@ pub async fn prepare_instrumental_track(
     })
     .await
     .map_err(|e| KordoraError::InvalidInput(format!("Gagal memisahkan vokal: {e}")))?
+}
+
+pub(crate) fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub fn read_song_thumbnail(
+    db: State<'_, Database>,
+    song_id: String,
+) -> KordoraResult<Option<String>> {
+    let song = db.get_song(&song_id)?;
+    let raw = song.thumbnail_path.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let path = Path::new(raw);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(path)?;
+    if bytes.is_empty() || bytes.len() > 10 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("jpg")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => "image/jpeg",
+    };
+    Ok(Some(format!("data:{mime};base64,{}", encode_base64(&bytes))))
+}
+
+#[tauri::command]
+pub async fn preview_youtube_info(url: String) -> KordoraResult<youtube::YoutubePreviewInfo> {
+    youtube::preview_youtube_info(&url).await
 }

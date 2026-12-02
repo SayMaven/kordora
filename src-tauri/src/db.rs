@@ -55,6 +55,21 @@ impl Database {
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (1)",
             [],
         )?;
+        let has_thumbnail_col: bool = {
+            let mut stmt = conn.prepare("PRAGMA table_info(songs)")?;
+            let cols = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            cols.flatten().any(|name| name == "thumbnail_path")
+        };
+        if !has_thumbnail_col {
+            conn.execute(
+                "ALTER TABLE songs ADD COLUMN thumbnail_path TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (2)",
+            [],
+        )?;
         Ok(())
     }
 
@@ -65,7 +80,7 @@ impl Database {
             .map_err(|_| KordoraError::InvalidInput("Database mutex poisoned".to_string()))?;
         let mut stmt = conn.prepare(
             "SELECT id, title, artist, default_key, default_bpm, default_time_sig,
-                    capo, duration_ms, source_type, analysis_status, updated_at
+                    capo, duration_ms, source_type, analysis_status, thumbnail_path, updated_at
              FROM songs
              ORDER BY updated_at DESC, title ASC",
         )?;
@@ -81,7 +96,8 @@ impl Database {
                 duration_ms: row.get(7)?,
                 source_type: row.get(8)?,
                 analysis_status: row.get(9)?,
-                updated_at: row.get(10)?,
+                thumbnail_path: row.get(10)?,
+                updated_at: row.get(11)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -103,7 +119,7 @@ impl Database {
             .map_err(|_| KordoraError::InvalidInput("Database mutex poisoned".to_string()))?;
         let mut stmt = conn.prepare(
             "SELECT s.id, s.title, s.artist, s.default_key, s.default_bpm, s.default_time_sig,
-                    s.capo, s.duration_ms, s.source_type, s.analysis_status, s.updated_at
+                    s.capo, s.duration_ms, s.source_type, s.analysis_status, s.thumbnail_path, s.updated_at
              FROM songs s
              INNER JOIN songs_fts f ON f.song_id = s.id
              WHERE songs_fts MATCH ?1
@@ -121,7 +137,8 @@ impl Database {
                 duration_ms: row.get(7)?,
                 source_type: row.get(8)?,
                 analysis_status: row.get(9)?,
-                updated_at: row.get(10)?,
+                thumbnail_path: row.get(10)?,
+                updated_at: row.get(11)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -136,7 +153,7 @@ impl Database {
             .query_row(
                 "SELECT id, title, artist, default_key, default_bpm, default_time_sig,
                         capo, duration_ms, source_type, source_url, audio_path, audio_hash,
-                        stems_dir, analysis_status, last_analyzed_at, song_json, created_at, updated_at
+                        stems_dir, thumbnail_path, analysis_status, last_analyzed_at, song_json, created_at, updated_at
                  FROM songs WHERE id = ?1",
                 params![id],
                 |row| {
@@ -154,11 +171,12 @@ impl Database {
                         audio_path: row.get(10)?,
                         audio_hash: row.get(11)?,
                         stems_dir: row.get(12)?,
-                        analysis_status: row.get(13)?,
-                        last_analyzed_at: row.get(14)?,
-                        song_json: row.get(15)?,
-                        created_at: row.get(16)?,
-                        updated_at: row.get(17)?,
+                        thumbnail_path: row.get(13)?,
+                        analysis_status: row.get(14)?,
+                        last_analyzed_at: row.get(15)?,
+                        song_json: row.get(16)?,
+                        created_at: row.get(17)?,
+                        updated_at: row.get(18)?,
                     })
                 },
             )
@@ -191,11 +209,11 @@ impl Database {
                 "INSERT INTO songs (
                     id, title, artist, default_key, default_bpm, default_time_sig,
                     capo, duration_ms, source_type, source_url, audio_path, audio_hash,
-                    stems_dir, analysis_status, last_analyzed_at, song_json, created_at, updated_at
+                    stems_dir, thumbnail_path, analysis_status, last_analyzed_at, song_json, created_at, updated_at
                  ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6,
                     ?7, ?8, ?9, ?10, ?11, ?12,
-                    ?13, ?14, ?15, ?16, datetime('now'), datetime('now')
+                    ?13, ?14, ?15, ?16, ?17, datetime('now'), datetime('now')
                  )
                  ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title,
@@ -210,6 +228,10 @@ impl Database {
                     audio_path = excluded.audio_path,
                     audio_hash = excluded.audio_hash,
                     stems_dir = excluded.stems_dir,
+                    thumbnail_path = CASE
+                        WHEN excluded.thumbnail_path != '' THEN excluded.thumbnail_path
+                        ELSE songs.thumbnail_path
+                    END,
                     analysis_status = excluded.analysis_status,
                     last_analyzed_at = excluded.last_analyzed_at,
                     song_json = excluded.song_json,
@@ -228,6 +250,7 @@ impl Database {
                     input.audio_path,
                     input.audio_hash,
                     input.stems_dir,
+                    input.thumbnail_path,
                     input.analysis_status,
                     input.last_analyzed_at,
                     input.song_json,
@@ -503,29 +526,32 @@ impl Database {
             .lock()
             .map_err(|_| KordoraError::InvalidInput("Database mutex poisoned".to_string()))?;
         let tx = conn.transaction()?;
-        let rows: Vec<(String, String, String, String)> = {
+        let rows: Vec<(String, String, String, String, String)> = {
             let mut stmt =
-                tx.prepare("SELECT id, audio_path, stems_dir, song_json FROM songs")?;
+                tx.prepare("SELECT id, audio_path, stems_dir, thumbnail_path, song_json FROM songs")?;
             let mapped = stmt.query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
                 ))
             })?;
             mapped.collect::<Result<Vec<_>, _>>()?
         };
 
         let mut updated = 0usize;
-        for (id, audio_path, stems_dir, song_json_str) in rows {
+        for (id, audio_path, stems_dir, thumbnail_path, song_json_str) in rows {
             let next_audio = rewrite(&audio_path);
             let next_stems = rewrite(&stems_dir);
-            if next_audio.is_none() && next_stems.is_none() {
+            let next_thumb = rewrite(&thumbnail_path);
+            if next_audio.is_none() && next_stems.is_none() && next_thumb.is_none() {
                 continue;
             }
             let final_audio = next_audio.clone().unwrap_or(audio_path);
             let final_stems = next_stems.unwrap_or(stems_dir);
+            let final_thumb = next_thumb.unwrap_or(thumbnail_path);
             let mut final_json = song_json_str;
             if let Some(ref na) = next_audio
                 && let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(&final_json)
@@ -538,8 +564,8 @@ impl Database {
                 }
             }
             tx.execute(
-                "UPDATE songs SET audio_path = ?1, stems_dir = ?2, song_json = ?3, updated_at = datetime('now') WHERE id = ?4",
-                params![final_audio, final_stems, final_json, id],
+                "UPDATE songs SET audio_path = ?1, stems_dir = ?2, thumbnail_path = ?3, song_json = ?4, updated_at = datetime('now') WHERE id = ?5",
+                params![final_audio, final_stems, final_thumb, final_json, id],
             )?;
             updated += 1;
         }
@@ -584,6 +610,7 @@ mod tests {
             audio_path: String::new(),
             audio_hash: String::new(),
             stems_dir: String::new(),
+            thumbnail_path: String::new(),
             analysis_status: "none".to_string(),
             last_analyzed_at: None,
             song_json: r#"{"formatVersion":"1.0"}"#.to_string(),
