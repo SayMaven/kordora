@@ -195,6 +195,12 @@ fn run_python_script_with_progress(
     cmd.env("KORDORA_CACHE_DIR", model_cache_dir);
     cmd.env("PYTHONUTF8", "1");
     cmd.env("PYTHONIOENCODING", "utf-8");
+    let current_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = std::env::split_paths(&current_path).collect::<Vec<_>>();
+    paths.insert(0, bin_dir.clone());
+    if let Ok(joined) = std::env::join_paths(paths) {
+        cmd.env("PATH", joined);
+    }
     cmd.arg(&script_path);
     for arg in args {
         cmd.arg(arg);
@@ -331,6 +337,12 @@ pub fn run_python_aligner(
             "Teks lirik polos tidak boleh kosong".to_string(),
         ));
     }
+    let whisper_pt = model_cache_dir.join("whisper").join(format!("{model}.pt"));
+    if !whisper_pt.is_file() {
+        return Err(KordoraError::NotFound(format!(
+            "MODEL_MISSING:whisper:{model}|Model Sinkronisasi Lirik (Whisper {model}) belum diunduh. Silakan unduh di Pengaturan → Mesin AI & Model."
+        )));
+    }
 
     let tmp_dir = app_data_dir.join("tmp");
     std::fs::create_dir_all(&tmp_dir)?;
@@ -408,6 +420,24 @@ pub fn run_python_karaoke_separation(
                 cached: true,
             });
         }
+    }
+
+    let hf_snaps = model_cache_dir
+        .join("huggingface")
+        .join("hub")
+        .join("models--adefossez--HTDemucs")
+        .join("snapshots");
+    let torch_ckpts = model_cache_dir.join("torch").join("hub").join("checkpoints");
+    let demucs_ready = std::fs::read_dir(&hf_snaps)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
+        || std::fs::read_dir(&torch_ckpts)
+            .map(|mut it| it.next().is_some())
+            .unwrap_or(false);
+    if !demucs_ready {
+        return Err(KordoraError::NotFound(
+            "MODEL_MISSING:demucs|Model Pemisah Vokal (Demucs htdemucs) belum diunduh. Silakan unduh di Pengaturan → Mesin AI & Model.".to_string(),
+        ));
     }
 
     let args = vec![audio_path.to_string_lossy().to_string()];

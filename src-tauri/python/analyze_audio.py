@@ -119,6 +119,28 @@ def decode_audio_stereo(audio_path: str, sr: int = 44100) -> np.ndarray:
     return pcm[: n_frames * 2].reshape(n_frames, 2).T
 
 
+def _has_local_hf_snapshot(repo_id: str) -> bool:
+    hf_home = os.environ.get("HF_HOME")
+    base = Path(hf_home) if hf_home else (Path.home() / ".cache" / "huggingface")
+    snaps = base / "hub" / f"models--{repo_id.replace('/', '--')}" / "snapshots"
+    try:
+        return snaps.is_dir() and any(snaps.iterdir())
+    except OSError:
+        return False
+
+
+def _has_local_demucs() -> bool:
+    if _has_local_hf_snapshot("adefossez/HTDemucs"):
+        return True
+    torch_home = os.environ.get("TORCH_HOME")
+    base = Path(torch_home) if torch_home else (Path.home() / ".cache" / "torch")
+    ckpt = base / "hub" / "checkpoints"
+    try:
+        return ckpt.is_dir() and any(ckpt.iterdir())
+    except OSError:
+        return False
+
+
 def separate_harmonic_stem(
     audio_path: str,
     cache_dir: Path | None = None,
@@ -132,6 +154,14 @@ def separate_harmonic_stem(
                 return np.load(str(cached_npy)).astype(np.float32)
             except Exception:
                 pass
+
+    if not _has_local_demucs():
+        emit_progress(
+            "demucs",
+            30,
+            "Model Demucs belum diunduh — memakai audio penuh (unduh di Pengaturan untuk pemisahan stem).",
+        )
+        return None
 
     try:
         import julius
@@ -515,6 +545,8 @@ def postprocess_btc_timeline(
 def run_btc_transformer(
     samples: np.ndarray, bpm: float, phase_sec: float = 0.0, large_voca: bool = True
 ) -> list[dict] | None:
+    if not _has_local_hf_snapshot("puar-playground/btc-chord"):
+        return None
     try:
         from transformers import AutoConfig, AutoModel
     except ImportError:
@@ -807,13 +839,13 @@ def analyze(
             engine_name = "btc-transformer" if btc_large_voca else "btc-transformer-25"
 
     if timeline is None and preferred_engine in ("auto", "btc-transformer", "crema-onnx"):
-        emit_progress("onnx", 85, "Menjalankan deteksi chord CREMA ONNX...")
+        emit_progress("onnx", 85, "Mencoba deteksi chord CREMA ONNX...")
         crema_timeline = run_crema_onnx(
             audio_path,
             bpm,
             phase_sec=phase_sec,
             harmonic_22k=harmonic_samples if demucs_used else None,
-            auto_download=(preferred_engine == "crema-onnx"),
+            auto_download=False,
         )
         if crema_timeline is not None and len(crema_timeline) > 0:
             timeline = crema_timeline
@@ -826,6 +858,12 @@ def analyze(
         )
     else:
         engine = "demucs+dsp-fallback" if demucs_used else "dsp-fallback"
+        if preferred_engine != "dsp-fallback":
+            emit_progress(
+                "fallback",
+                90,
+                "Model AI chord belum diunduh — menggunakan Mode Cepat Offline (DSP Chroma). Unduh model di Pengaturan.",
+            )
         timeline = run_dsp_fallback(
             chroma, bass_chroma, duration_sec, bpm, phase_sec, key_root, key_mode
         )

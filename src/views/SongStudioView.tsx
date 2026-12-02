@@ -100,6 +100,7 @@ interface SongStudioViewProps {
   onFetchLyrics?: (songId: string) => Promise<LyricsFetchResult>;
   onSaveChordToCollection: (voicing: ChordVoicing) => Promise<void>;
   onGoToLibrary: () => void;
+  onGoToSettings?: () => void;
 }
 
 export function SongStudioView({
@@ -116,7 +117,21 @@ export function SongStudioView({
   onFetchLyrics,
   onSaveChordToCollection,
   onGoToLibrary,
+  onGoToSettings,
 }: SongStudioViewProps) {
+  const formatFriendlyError = (err: unknown) => {
+    const raw =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : String(err);
+    return raw.startsWith('MODEL_MISSING:')
+      ? raw.split('|').slice(1).join('|') || raw
+      : raw;
+  };
+
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [transpose, setTranspose] = useState(0);
   const [capo, setCapo] = useState(song?.meta.capo ?? 0);
   const [bpm, setBpm] = useState(song?.meta.defaultBpm ?? 100);
@@ -183,6 +198,9 @@ export function SongStudioView({
       .listenAnalysisProgress((evt) => {
         if (!active || evt.songId !== songId) return;
         setAnalysisProgress(evt);
+        if (evt.stage === 'fallback' && evt.message) {
+          setFallbackNotice(evt.message);
+        }
       })
       .then((fn) => {
         unlisten = fn;
@@ -229,6 +247,7 @@ export function SongStudioView({
     setInstrumentalPath(null);
     setPreparingInstrumental(false);
     setKaraokeNotice(null);
+    setFallbackNotice(null);
     pendingAudioSwapRef.current = null;
     setLoopA(null);
     setLoopB(null);
@@ -594,13 +613,7 @@ export function SongStudioView({
       await applyLyricsToSong(res.syncedLrc, null);
       setLyricsModalOpen(false);
     } catch (err) {
-      setLyricsSearchError(
-        err instanceof Error
-          ? err.message
-          : typeof err === 'object' && err !== null && 'message' in err
-            ? String((err as { message: unknown }).message)
-            : String(err),
-      );
+      setLyricsSearchError(formatFriendlyError(err));
     } finally {
       setAligningLyrics(false);
     }
@@ -858,13 +871,7 @@ export function SongStudioView({
       setKaraokeNotice(null);
     } catch (err) {
       setKaraokeNotice(null);
-      setAnalyzeError(
-        err instanceof Error
-          ? err.message
-          : typeof err === 'object' && err !== null && 'message' in err
-            ? String((err as { message: unknown }).message)
-            : String(err),
-      );
+      setAnalyzeError(formatFriendlyError(err));
     } finally {
       setPreparingInstrumental(false);
     }
@@ -1321,10 +1328,36 @@ export function SongStudioView({
             </p>
           )}
 
+          {fallbackNotice && !analyzing && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', borderRadius: 'var(--r-sm)', background: 'var(--c-warn-soft)', border: '1px solid color-mix(in oklch, var(--c-warn) 35%, transparent)', fontSize: 12 }}>
+              <span style={{ color: 'var(--c-ink)' }}>{fallbackNotice}</span>
+              {onGoToSettings && (
+                <button
+                  type="button"
+                  className={styles.toggleBtn}
+                  onClick={onGoToSettings}
+                >
+                  Buka Pengaturan
+                </button>
+              )}
+            </div>
+          )}
+
           {analyzeError && (
-            <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
-              {analyzeError}
-            </p>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+                {analyzeError}
+              </p>
+              {onGoToSettings && analyzeError.includes('Pengaturan') && (
+                <button
+                  type="button"
+                  className={styles.toggleBtn}
+                  onClick={onGoToSettings}
+                >
+                  Buka Pengaturan → Unduh Model
+                </button>
+              )}
+            </div>
           )}
 
           {displayedSong.timeline.length > 0 && !editMode && (
@@ -1889,9 +1922,23 @@ export function SongStudioView({
                   </form>
 
                   {lyricsSearchError && (
-                    <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
-                      {lyricsSearchError}
-                    </p>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                      <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+                        {lyricsSearchError}
+                      </p>
+                      {onGoToSettings && lyricsSearchError.includes('Pengaturan') && (
+                        <button
+                          type="button"
+                          className={styles.toggleBtn}
+                          onClick={() => {
+                            setLyricsModalOpen(false);
+                            onGoToSettings();
+                          }}
+                        >
+                          Buka Pengaturan → Unduh Model
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   <div className={styles.candidateList}>
@@ -1972,9 +2019,23 @@ export function SongStudioView({
                     }}
                   />
                   {lyricsSearchError && (
-                    <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
-                      {lyricsSearchError}
-                    </p>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                      <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+                        {lyricsSearchError}
+                      </p>
+                      {onGoToSettings && lyricsSearchError.includes('Pengaturan') && (
+                        <button
+                          type="button"
+                          className={styles.toggleBtn}
+                          onClick={() => {
+                            setLyricsModalOpen(false);
+                            onGoToSettings();
+                          }}
+                        >
+                          Buka Pengaturan → Unduh Model
+                        </button>
+                      )}
+                    </div>
                   )}
                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                     <button

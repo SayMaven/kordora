@@ -103,6 +103,7 @@ export interface MediaToolStatus {
   ytDlp: boolean;
   ffmpeg: boolean;
   ytDlpVersion: string;
+  ytDlpSource: string;
 }
 
 export interface YoutubeProgressEvent {
@@ -395,7 +396,14 @@ export const kordoraApi = {
     if (isTauriRuntime()) {
       return invoke<MediaToolStatus>('check_media_tools');
     }
-    return { ytDlp: false, ffmpeg: false, ytDlpVersion: '' };
+    return { ytDlp: false, ffmpeg: false, ytDlpVersion: '', ytDlpSource: 'missing' };
+  },
+
+  async downloadYtDlp(): Promise<MediaToolStatus> {
+    if (!isTauriRuntime()) {
+      throw new Error('Unduhan yt-dlp hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<MediaToolStatus>('download_yt_dlp');
   },
 
   async importYoutubeSong(url: string): Promise<SongRecord> {

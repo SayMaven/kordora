@@ -25,6 +25,7 @@ pub struct MediaToolStatus {
     pub yt_dlp: bool,
     pub ffmpeg: bool,
     pub yt_dlp_version: String,
+    pub yt_dlp_source: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,17 +116,58 @@ pub fn is_valid_youtube_url(raw: &str) -> bool {
     lower.contains("youtube.com/") || lower.contains("youtu.be/")
 }
 
-pub fn check_media_tools() -> MediaToolStatus {
-    let yt_out = new_command("yt-dlp").arg("--version").output();
-    let (yt_dlp, yt_dlp_version) = match yt_out {
+fn local_tool_path(app_data_dir: Option<&Path>, tool: &str) -> Option<PathBuf> {
+    let dir = app_data_dir?.join("bin");
+    #[cfg(target_os = "windows")]
+    let file = dir.join(format!("{tool}.exe"));
+    #[cfg(not(target_os = "windows"))]
+    let file = dir.join(tool);
+    if file.is_file() {
+        Some(file)
+    } else {
+        None
+    }
+}
+
+pub fn resolve_tool_executable(app_data_dir: Option<&Path>, tool: &str) -> (String, &'static str) {
+    if let Some(local) = local_tool_path(app_data_dir, tool) {
+        return (local.to_string_lossy().to_string(), "app");
+    }
+    (tool.to_string(), "system")
+}
+
+fn new_tool_command(app_data_dir: Option<&Path>, tool: &str) -> Command {
+    let (exe, _) = resolve_tool_executable(app_data_dir, tool);
+    let mut cmd = new_command(&exe);
+    if let Some(dir) = app_data_dir {
+        let bin_dir = dir.join("bin");
+        if bin_dir.exists() {
+            let current_path = std::env::var_os("PATH").unwrap_or_default();
+            let mut paths = std::env::split_paths(&current_path).collect::<Vec<_>>();
+            paths.insert(0, bin_dir);
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("PATH", joined);
+            }
+        }
+    }
+    cmd
+}
+
+pub fn check_media_tools(app_data_dir: Option<&Path>) -> MediaToolStatus {
+    let (_, src) = resolve_tool_executable(app_data_dir, "yt-dlp");
+    let yt_out = new_tool_command(app_data_dir, "yt-dlp")
+        .arg("--version")
+        .output();
+    let (yt_dlp, yt_dlp_version, yt_dlp_source) = match yt_out {
         Ok(out) if out.status.success() => (
             true,
             String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            src.to_string(),
         ),
-        _ => (false, String::new()),
+        _ => (false, String::new(), "missing".to_string()),
     };
 
-    let ffmpeg = new_command("ffmpeg")
+    let ffmpeg = new_tool_command(app_data_dir, "ffmpeg")
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -137,7 +179,74 @@ pub fn check_media_tools() -> MediaToolStatus {
         yt_dlp,
         ffmpeg,
         yt_dlp_version,
+        yt_dlp_source,
     }
+}
+
+pub async fn download_yt_dlp(app_data_dir: &Path) -> KordoraResult<MediaToolStatus> {
+    let bin_dir = app_data_dir.join("bin");
+    std::fs::create_dir_all(&bin_dir)?;
+
+    #[cfg(target_os = "windows")]
+    let (url, filename) = (
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
+        "yt-dlp.exe",
+    );
+    #[cfg(target_os = "macos")]
+    let (url, filename) = (
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
+        "yt-dlp",
+    );
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let (url, filename) = (
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp",
+        "yt-dlp",
+    );
+
+    let dest_path = bin_dir.join(filename);
+    let tmp_path = bin_dir.join(format!("{filename}.tmp"));
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .user_agent("Kordora/0.1 (https://github.com/kordora)")
+        .build()
+        .map_err(|e| KordoraError::InvalidInput(format!("HTTP client error: {e}")))?;
+
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal mengunduh yt-dlp: {e}")))?;
+
+    if !resp.status().is_success() {
+        return Err(KordoraError::InvalidInput(format!(
+            "Gagal mengunduh yt-dlp (HTTP {})",
+            resp.status()
+        )));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal membaca unduhan yt-dlp: {e}")))?;
+    if bytes.len() < 100_000 {
+        return Err(KordoraError::InvalidInput(
+            "File unduhan yt-dlp tidak valid atau korup".to_string(),
+        ));
+    }
+
+    std::fs::write(&tmp_path, &bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755));
+    }
+    if dest_path.exists() {
+        let _ = std::fs::remove_file(&dest_path);
+    }
+    std::fs::rename(&tmp_path, &dest_path)?;
+
+    Ok(check_media_tools(Some(app_data_dir)))
 }
 
 fn emit_progress(app: &AppHandle, stage: &str, percent: u8, message: impl Into<String>) {
@@ -188,6 +297,7 @@ pub fn import_youtube_song(
     app: &AppHandle,
     db: &Database,
     state: &YoutubeImportState,
+    app_data_dir: &Path,
     media_root: &Path,
     url: &str,
 ) -> KordoraResult<SongRecord> {
@@ -201,7 +311,7 @@ pub fn import_youtube_song(
     state.reset();
     emit_progress(app, "metadata", 10, "Mengambil informasi video YouTube...");
 
-    let meta_child = new_command("yt-dlp")
+    let meta_child = new_tool_command(Some(app_data_dir), "yt-dlp")
         .args([
             "--dump-single-json",
             "--no-playlist",
@@ -256,7 +366,7 @@ pub fn import_youtube_song(
     );
 
     let output_tpl = song_media_dir.join("audio.%(ext)s");
-    let dl_child = new_command("yt-dlp")
+    let dl_child = new_tool_command(Some(app_data_dir), "yt-dlp")
         .args([
             "-x",
             "--audio-format",

@@ -97,8 +97,18 @@ pub fn save_setting(
 }
 
 #[tauri::command]
-pub fn check_media_tools() -> MediaToolStatus {
-    youtube::check_media_tools()
+pub fn check_media_tools(app: AppHandle) -> MediaToolStatus {
+    let app_data_dir = app.path().app_data_dir().ok();
+    youtube::check_media_tools(app_data_dir.as_deref())
+}
+
+#[tauri::command]
+pub async fn download_yt_dlp(app: AppHandle) -> KordoraResult<MediaToolStatus> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    youtube::download_yt_dlp(&app_data_dir).await
 }
 
 #[tauri::command]
@@ -117,7 +127,14 @@ pub async fn import_youtube_song(
         let yt_state = app_clone.state::<YoutubeImportState>();
         let media_root = crate::analyzer::resolve_media_cache_dir(Some(&db), &app_data_dir);
         let _ = app_clone.asset_protocol_scope().allow_directory(&media_root, true);
-        youtube::import_youtube_song(&app_clone, &db, &yt_state, &media_root, &url)
+        youtube::import_youtube_song(
+            &app_clone,
+            &db,
+            &yt_state,
+            &app_data_dir,
+            &media_root,
+            &url,
+        )
     })
     .await
     .map_err(|e| KordoraError::InvalidInput(format!("Background task error: {e}")))?

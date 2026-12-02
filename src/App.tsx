@@ -432,6 +432,7 @@ export function App() {
               onFetchLyrics={handleFetchLyrics}
               onSaveChordToCollection={handleSaveChord}
               onGoToLibrary={() => setRoute('library')}
+              onGoToSettings={() => setRoute('settings')}
             />
           )}
 

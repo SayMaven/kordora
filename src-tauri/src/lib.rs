@@ -42,6 +42,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_setting,
             commands::check_media_tools,
+            commands::download_yt_dlp,
             commands::import_youtube_song,
             commands::cancel_youtube_import,
             commands::analyze_song_audio,

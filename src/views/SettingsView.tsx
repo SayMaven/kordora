@@ -14,7 +14,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { TUNING_PRESETS } from '../domain/constants';
-import { kordoraApi, type StorageCacheInfo } from '../lib/kordoraApi';
+import {
+  kordoraApi,
+  type MediaToolStatus,
+  type StorageCacheInfo,
+} from '../lib/kordoraApi';
 import styles from './SettingsView.module.css';
 
 export type ChordEngineOption = 'btc-transformer' | 'crema-onnx' | 'dsp-fallback';
@@ -244,6 +248,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [tab, setTab] = useState<SettingsTab>('general');
   const [cacheInfo, setCacheInfo] = useState<StorageCacheInfo | null>(null);
+  const [mediaTools, setMediaTools] = useState<MediaToolStatus | null>(null);
   const [cachePathInput, setCachePathInput] = useState('');
   const [mediaPathInput, setMediaPathInput] = useState('');
   const [loadingCache, setLoadingCache] = useState(false);
@@ -257,8 +262,12 @@ export function SettingsView({
     setLoadingCache(true);
     setErrorMsg(null);
     try {
-      const info = await kordoraApi.getStorageCacheInfo();
+      const [info, tools] = await Promise.all([
+        kordoraApi.getStorageCacheInfo(),
+        kordoraApi.checkMediaTools(),
+      ]);
       setCacheInfo(info);
+      setMediaTools(tools);
       if (info) {
         setCachePathInput(info.modelCacheDir);
         setMediaPathInput(info.mediaCacheDir);
@@ -312,6 +321,22 @@ export function SettingsView({
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const handleDownloadYtDlp = async () => {
+    setBusyKey('dl:yt-dlp');
+    setDownloadProgress({ percent: 35, message: 'Mengunduh yt-dlp resmi (~15 MB)...' });
+    setErrorMsg(null);
+    try {
+      const updatedTools = await kordoraApi.downloadYtDlp();
+      setMediaTools(updatedTools);
+      onNotify(`yt-dlp ${updatedTools.ytDlpVersion} berhasil diunduh dan siap dipakai.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+      setDownloadProgress(null);
     }
   };
 
@@ -861,6 +886,73 @@ export function SettingsView({
                         </div>
                       </div>
                     )}
+
+                    {/* 5. yt-dlp & ffmpeg Media Tools */}
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          yt-dlp (Unduh Audio YouTube)
+                          {mediaTools?.ytDlp ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} />
+                              Terpasang · {mediaTools.ytDlpVersion}
+                              {mediaTools.ytDlpSource === 'app' ? ' (Lokal App)' : ' (PATH)'}
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                              Belum Diunduh · ~15 MB
+                            </span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>
+                          Alat unduhan audio YouTube. Diunduh ke folder bin aplikasi agar installer Kordora tetap ringan.
+                        </span>
+                      </div>
+                      <div className={styles.btnRow}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${mediaTools?.ytDlp ? styles.btnSm : styles.btnPrimary}`}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDownloadYtDlp()}
+                        >
+                          <Download size={14} />
+                          {busyKey === 'dl:yt-dlp'
+                            ? 'Mengunduh...'
+                            : mediaTools?.ytDlp
+                              ? 'Perbarui yt-dlp'
+                              : 'Unduh yt-dlp'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          FFmpeg (Dekoder &amp; Konverter Audio)
+                          {mediaTools?.ffmpeg ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} />
+                              Terpasang
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                              Belum Ditemukan
+                            </span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>
+                          Wajib untuk membaca file MP3/FLAC/M4A/Opus. Letakkan di PATH sistem atau di {cacheInfo.appDataDir}\bin\ffmpeg.exe.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        onClick={() => void kordoraApi.openFolderPath(`${cacheInfo.appDataDir}\\bin`)}
+                      >
+                        <FolderOpen size={13} />
+                        Buka Folder bin
+                      </button>
+                    </div>
                   </div>
                 )}
               </section>
