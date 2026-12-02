@@ -819,3 +819,51 @@ pub async fn delete_ai_model(
     .await
     .map_err(|e| KordoraError::InvalidInput(format!("Gagal menghapus model: {e}")))?
 }
+
+#[tauri::command]
+pub fn get_cached_instrumental_track(
+    db: State<'_, Database>,
+    song_id: String,
+) -> KordoraResult<Option<String>> {
+    let song = db.get_song(&song_id)?;
+    if song.audio_path.trim().is_empty() {
+        return Ok(None);
+    }
+    let audio_path = Path::new(&song.audio_path);
+    if let Some(parent) = audio_path.parent() {
+        let cached = parent.join("stems").join("no_vocals.flac");
+        if cached.exists()
+            && cached.metadata().map(|m| m.len()).unwrap_or(0) > 10_000
+        {
+            return Ok(Some(cached.to_string_lossy().to_string()));
+        }
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+pub async fn prepare_instrumental_track(
+    app: AppHandle,
+    db: State<'_, Database>,
+    song_id: String,
+) -> KordoraResult<crate::analyzer::InstrumentalTrackResult> {
+    let song = db.get_song(&song_id)?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    let model_cache_dir = crate::analyzer::resolve_model_cache_dir(Some(&db), &app_data_dir);
+    let audio_path = std::path::PathBuf::from(&song.audio_path);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::analyzer::run_python_karaoke_separation(
+            &app,
+            &app_data_dir,
+            &model_cache_dir,
+            &song_id,
+            &audio_path,
+        )
+    })
+    .await
+    .map_err(|e| KordoraError::InvalidInput(format!("Gagal memisahkan vokal: {e}")))?
+}

@@ -134,6 +134,11 @@ export interface LyricAlignmentResult {
   language: string;
 }
 
+export interface InstrumentalTrackResult {
+  instrumentalPath: string;
+  cached: boolean;
+}
+
 export interface StorageCacheInfo {
   appDataDir: string;
   modelCacheDir: string;
@@ -544,6 +549,29 @@ export const kordoraApi = {
   ): Promise<UnlistenFn> {
     if (isTauriRuntime()) {
       return listen<AnalysisProgressEvent>('model-download-progress', (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+
+  async getCachedInstrumentalTrack(songId: string): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<string | null>('get_cached_instrumental_track', { songId });
+  },
+
+  async prepareInstrumentalTrack(songId: string): Promise<InstrumentalTrackResult> {
+    if (!isTauriRuntime()) {
+      throw new Error('Mode Tanpa Vokal hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<InstrumentalTrackResult>('prepare_instrumental_track', { songId });
+  },
+
+  async listenKaraokeProgress(
+    handler: (evt: AnalysisProgressEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<AnalysisProgressEvent>('karaoke-progress', (event) => {
         handler(event.payload);
       });
     }

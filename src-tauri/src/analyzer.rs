@@ -18,6 +18,14 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const ANALYZE_SCRIPT: &str = include_str!("../python/analyze_audio.py");
 const ALIGN_SCRIPT: &str = include_str!("../python/align_lyrics.py");
 const MANAGE_MODELS_SCRIPT: &str = include_str!("../python/manage_models.py");
+const KARAOKE_SCRIPT: &str = include_str!("../python/separate_karaoke.py");
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstrumentalTrackResult {
+    pub instrumental_path: String,
+    pub cached: bool,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -356,6 +364,46 @@ pub fn run_python_model_download(
         "model-download-progress",
     )?;
     Ok(())
+}
+
+pub fn run_python_karaoke_separation(
+    app: &AppHandle,
+    app_data_dir: &Path,
+    model_cache_dir: &Path,
+    song_id: &str,
+    audio_path: &Path,
+) -> KordoraResult<InstrumentalTrackResult> {
+    if !audio_path.exists() {
+        return Err(KordoraError::NotFound(format!(
+            "File audio tidak ditemukan: {}",
+            audio_path.display()
+        )));
+    }
+    if let Some(parent) = audio_path.parent() {
+        let cached = parent.join("stems").join("no_vocals.flac");
+        if cached.exists()
+            && cached.metadata().map(|m| m.len()).unwrap_or(0) > 10_000
+        {
+            return Ok(InstrumentalTrackResult {
+                instrumental_path: cached.to_string_lossy().to_string(),
+                cached: true,
+            });
+        }
+    }
+
+    let args = vec![audio_path.to_string_lossy().to_string()];
+    let stdout_buf = run_python_script_with_progress(
+        app,
+        app_data_dir,
+        model_cache_dir,
+        song_id,
+        "separate_karaoke.py",
+        KARAOKE_SCRIPT,
+        &args,
+        "karaoke-progress",
+    )?;
+    let result: InstrumentalTrackResult = serde_json::from_slice(&stdout_buf)?;
+    Ok(result)
 }
 
 pub fn build_sections_from_timeline(timeline: &[AnalyzedTimelineEvent]) -> serde_json::Value {

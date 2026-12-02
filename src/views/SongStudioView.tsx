@@ -13,6 +13,8 @@ import {
   Languages,
   Layers,
   Maximize2,
+  Mic,
+  MicOff,
   Minimize2,
   Pause,
   Play,
@@ -22,6 +24,7 @@ import {
   Search,
   Trash2,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { playMetronomeClick, strumMidiNotes } from '../audio/webAudioEngine';
@@ -158,10 +161,16 @@ export function SongStudioView({
   // Local audio playback state
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeCardRef = useRef<HTMLButtonElement | null>(null);
+  const pendingAudioSwapRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioTime, setAudioTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [audioMuted, setAudioMuted] = useState(false);
+  const [vocalRemoved, setVocalRemoved] = useState(false);
+  const [instrumentalPath, setInstrumentalPath] = useState<string | null>(null);
+  const [preparingInstrumental, setPreparingInstrumental] = useState(false);
+  const [karaokeNotice, setKaraokeNotice] = useState<string | null>(null);
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
 
@@ -178,9 +187,19 @@ export function SongStudioView({
       .then((fn) => {
         unlisten = fn;
       });
+    let unlistenKaraoke: (() => void) | undefined;
+    void kordoraApi
+      .listenKaraokeProgress((evt) => {
+        if (!active || evt.songId !== songId) return;
+        setKaraokeNotice(evt.message || 'Memproses instrumental...');
+      })
+      .then((fn) => {
+        unlistenKaraoke = fn;
+      });
     return () => {
       active = false;
       unlisten?.();
+      unlistenKaraoke?.();
     };
   }, [songId]);
 
@@ -206,8 +225,18 @@ export function SongStudioView({
     setAudioPlaying(false);
     setAudioTime(0);
     setAudioDuration(0);
+    setVocalRemoved(false);
+    setInstrumentalPath(null);
+    setPreparingInstrumental(false);
+    setKaraokeNotice(null);
+    pendingAudioSwapRef.current = null;
     setLoopA(null);
     setLoopB(null);
+    if (songId) {
+      void kordoraApi.getCachedInstrumentalTrack(songId).then((cachedPath) => {
+        if (cachedPath) setInstrumentalPath(cachedPath);
+      });
+    }
     if (song) {
       setViewLayout(
         song.meta.syncedLrc || song.timeline.length === 0 ? 'sheet' : 'timeline',
@@ -230,8 +259,9 @@ export function SongStudioView({
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.playbackRate = playbackRate;
+      audioRef.current.muted = audioMuted;
     }
-  }, [playbackRate]);
+  }, [playbackRate, audioMuted]);
 
   useEffect(() => {
     if (!audioPlaying) return;
@@ -789,6 +819,54 @@ export function SongStudioView({
             ? String((err as { message: unknown }).message)
             : String(err),
       );
+    }
+  };
+
+  const handleToggleVocalMode = async () => {
+    if (!songId || !song?.meta.audioPath || preparingInstrumental) return;
+    setAnalyzeError(null);
+
+    const captureSwapState = () => {
+      const el = audioRef.current;
+      if (el) {
+        pendingAudioSwapRef.current = {
+          time: el.currentTime,
+          shouldPlay: !el.paused,
+        };
+      }
+    };
+
+    if (vocalRemoved) {
+      captureSwapState();
+      setVocalRemoved(false);
+      return;
+    }
+
+    if (instrumentalPath) {
+      captureSwapState();
+      setVocalRemoved(true);
+      return;
+    }
+
+    setPreparingInstrumental(true);
+    setKaraokeNotice('Memisahkan vokal...');
+    try {
+      const res = await kordoraApi.prepareInstrumentalTrack(songId);
+      setInstrumentalPath(res.instrumentalPath);
+      captureSwapState();
+      setVocalRemoved(true);
+      setKaraokeNotice(null);
+    } catch (err) {
+      setKaraokeNotice(null);
+      setAnalyzeError(
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : String(err),
+      );
+    } finally {
+      setPreparingInstrumental(false);
     }
   };
 
@@ -1948,10 +2026,26 @@ export function SongStudioView({
           <div className={styles.controlGroup} style={{ flex: '1 1 380px' }}>
             <audio
               ref={audioRef}
-              src={resolveAudioSrc(song.meta.audioPath) ?? undefined}
+              muted={audioMuted}
+              src={
+                resolveAudioSrc(
+                  vocalRemoved && instrumentalPath ? instrumentalPath : song.meta.audioPath,
+                ) ?? undefined
+              }
               onLoadedMetadata={(e) => {
-                const d = e.currentTarget.duration;
+                const el = e.currentTarget;
+                const d = el.duration;
                 if (Number.isFinite(d) && d > 0) setAudioDuration(d);
+                el.playbackRate = playbackRate;
+                el.muted = audioMuted;
+                const swap = pendingAudioSwapRef.current;
+                if (swap) {
+                  pendingAudioSwapRef.current = null;
+                  el.currentTime = Math.min(swap.time, Number.isFinite(d) && d > 0 ? d : swap.time);
+                  if (swap.shouldPlay) {
+                    void el.play();
+                  }
+                }
               }}
               onDurationChange={(e) => {
                 const d = e.currentTarget.duration;
@@ -1988,6 +2082,17 @@ export function SongStudioView({
             >
               {audioPlaying ? <Pause size={14} /> : <Play size={14} />}
               {audioPlaying ? 'Pause' : 'Play Audio'}
+            </button>
+
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${audioMuted ? styles.toggleBtnActive : ''}`}
+              onClick={() => setAudioMuted((m) => !m)}
+              title={audioMuted ? 'Bunyikan suara audio' : 'Bisukan suara audio (Mute)'}
+              aria-label={audioMuted ? 'Unmute audio' : 'Mute audio'}
+            >
+              {audioMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              {audioMuted ? 'Muted' : 'Mute'}
             </button>
 
             {(() => {
@@ -2034,6 +2139,27 @@ export function SongStudioView({
               <option value={1}>1.0x</option>
               <option value={1.25}>1.25x</option>
             </select>
+
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${vocalRemoved ? styles.toggleBtnActive : ''}`}
+              disabled={preparingInstrumental}
+              onClick={() => void handleToggleVocalMode()}
+              title={
+                vocalRemoved
+                  ? 'Mode Tanpa Vokal aktif — klik untuk kembali ke audio asli dengan vokal'
+                  : instrumentalPath
+                    ? 'Buang vokal secara instan (trek instrumental sudah tersedia)'
+                    : 'Pisahkan & matikan suara vokal (Demucs) agar bisa sambil bernyanyi'
+              }
+            >
+              {vocalRemoved ? <MicOff size={14} /> : <Mic size={14} />}
+              {preparingInstrumental
+                ? karaokeNotice ?? 'Memisahkan vokal...'
+                : vocalRemoved
+                  ? 'Vokal: OFF'
+                  : 'Tanpa Vokal'}
+            </button>
 
             <button
               type="button"

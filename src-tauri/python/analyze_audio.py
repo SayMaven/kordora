@@ -188,6 +188,41 @@ def separate_harmonic_stem(
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
             np.save(str(cache_dir / f"harmonic_{target_sr}.npy"), result)
+            # Also save stereo no_vocals.flac so Karaoke / Vocal-off mode is instant later
+            no_vocals_path = cache_dir / "no_vocals.flac"
+            if not no_vocals_path.exists():
+                no_vocals_stereo = torch.zeros_like(sources[0])
+                for s_idx, s_name in enumerate(source_names):
+                    if s_name != "vocals":
+                        no_vocals_stereo = no_vocals_stereo + sources[s_idx]
+                clipped = np.clip(no_vocals_stereo.cpu().numpy().T, -0.99, 0.99)
+                pcm_i16 = (clipped * 32767.0).astype(np.int16).tobytes()
+                tmp_flac = no_vocals_path.with_suffix(".tmp.flac")
+                proc = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-v",
+                        "error",
+                        "-f",
+                        "s16le",
+                        "-ac",
+                        "2",
+                        "-ar",
+                        str(model_sr),
+                        "-i",
+                        "-",
+                        "-c:a",
+                        "flac",
+                        str(tmp_flac),
+                    ],
+                    input=pcm_i16,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+                if proc.returncode == 0 and tmp_flac.exists():
+                    tmp_flac.replace(no_vocals_path)
         except Exception:
             pass
     return result

@@ -53,6 +53,8 @@ pub fn run() {
             commands::open_folder_path,
             commands::download_ai_model,
             commands::delete_ai_model,
+            commands::get_cached_instrumental_track,
+            commands::prepare_instrumental_track,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kordora application");
