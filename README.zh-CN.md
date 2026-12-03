@@ -1,0 +1,139 @@
+<div align="center">
+
+<img src="src-tauri/icons/icon.png" alt="Kordora 应用图标" width="96" height="96" />
+
+# Kordora
+
+**本地优先的桌面吉他工作室、和弦实验室与 AI 扒谱工具**
+
+<p>
+  <img src="https://img.shields.io/badge/Platform-Desktop-7B60F8?style=flat-square" alt="Platform Desktop" />
+  <img src="https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
+  <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Rust-1B1B1D?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL + FTS5" />
+  <img src="https://img.shields.io/badge/Python-AI%20Pipeline-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python AI Pipeline" />
+</p>
+
+[English](README.md) · [Bahasa Indonesia](README.id.md) · **简体中文**
+
+</div>
+
+---
+
+## 什么是 Kordora？
+
+**Kordora** 是一款专为吉他手与音乐人打造的桌面工作站，为你提供一个无干扰的一体化环境来**学歌练琴、解析音频和弦、探索指板并持续追踪练习进度**——所有曲库与数据均完全存储在你自己的电脑本地。
+
+<div align="center">
+  <img src="assets/screenshots/song-studio.png" alt="Kordora Song Studio —— 与歌词同步的和弦指法图、实时和弦 HUD、变调夹/移调与时间轴检查器" width="100%" />
+</div>
+
+---
+
+## 为什么要选择 Kordora？
+
+平时练琴时，吉他手往往要在充斥广告的网页吉他谱（滚屏节奏不准、无法对齐音频）、单独打开的 YouTube 播放器、外部调音器以及零散文本之间反复切换。**Kordora 把这些分散的步骤整合进一个离线可用的原生桌面工作室。**
+
+### 核心优势
+
+- **100% 本地优先与隐私安全（无需账号、无广告、无订阅锁）**
+  你的曲库、ChordPro 谱面、自定义和弦指法、本地音频、消音伴奏与练习日志全部保存在本地 SQLite 数据库（`kordora.db`）中，配置完成后可离线流畅使用。
+- **真正跟随音乐节奏的免手动练琴体验**
+  告别静态纯文本谱面——**Song Studio** 提供实时和弦 HUD（*当前 / 下一个 / 即将到来*）、紧贴歌词上方的节拍同步和弦图、**Auto-Follow** 自动滚屏、倍速调节、**A–B 循环段落**、**BPM 节拍器**以及零干扰的 **Focus Mode（专注模式）**。
+- **内置本地 AI 扒谱与伴奏分离管线**
+  拖入本地音频或粘贴 YouTube 链接即可在本地运行和弦识别（**BTC Transformer**、**CREMA ONNX** 或快速 **Chroma DSP**），使用 **Demucs** 一键消人声生成吉他伴奏，通过 **LRCLIB** 获取歌词或用 **Whisper + Silero VAD** 将纯文本歌词自动对齐到音频时间轴——同时支持在时间轴检查器中逐拍微调。
+- **为真实指板设计的吉他乐理引擎（而非静态图片）**
+  所有和弦图均按琴颈实时计算，覆盖 **58 种和弦性质**与 **6 种预设调弦**（*Standard*、*Drop D*、*Half-Step Down*、*DADGAD*、*Open G*、*Open D*）及自定义调弦。切换 **Capo（变调夹）**、**移调**、**Easy Chords（新手简化和弦）** 或 **左手模式（Left-Handed Mode）** 时，全谱指法都会即时准确重算。
+- **护眼沉静的 OKLCH 工作室界面**
+  在适合日间阅读谱面的浅色主题 *Warm Studio Paper* 与适合夜间/舞台练琴的深色主题 *Midnight Amp* 之间一键切换，并提供 **5 套精选 OKLCH 配色板**（*Cobalt*、*Sunburst*、*Emerald*、*Violet*、*Crimson*）。
+- **原生桌面端轻量体验**
+  基于 **Tauri v2 + Rust** 与系统内置 WebView 构建，无需打包独立浏览器内核，启动响应迅速、资源占用更低。
+
+---
+
+## 对比传统工具
+
+| 使用场景 | 常见在线吉他谱站 / 工具 | Kordora |
+| :--- | :--- | :--- |
+| **边弹边看和弦** | 静态文本、广告干扰、滚屏速度靠猜 | 节拍同步指法图 + 实时 HUD + A–B 段落循环 |
+| **原曲对照与伴奏** | 需额外切换 YouTube 或音乐软件 | 内置播放器 + 本地 Demucs 消人声伴奏切换 |
+| **离线使用与数据掌控** | 依赖联网登录、付费订阅或云端锁定 | 100% 本地 SQLite（`WAL + FTS5`），支持 `.cho` 自由导出 |
+| **左手吉他与特殊调弦** | 静态图片，通常仅限右手标准调弦 | 6+ 种调弦实时求解与原生左手模式支持 |
+| **和弦错误或歌词偏移** | 只能将就社区上传的错误版本 | 内置时间轴段编辑、和弦替换与毫秒级歌词偏移校准 |
+
+---
+
+## 6 大核心工作区
+
+1. **Library（曲库）** — 全文秒搜曲目，支持导入 `.cho` / `.chopro` / `.crd` / `.txt`（ChordPro）、`.kordora.json`、本地音频及 YouTube 链接。
+2. **Song Studio（歌曲工作室）** — 结合同步和弦指法图、实时 HUD、**Capo 与移调**（显示实际发声调性）、**Easy Chords**、**Auto-Follow**、**Focus Mode**、**Demucs** 人声开关、ChordPro 交互编辑与时间轴编辑进行高效练琴。
+3. **Chord & Fret Lab（和弦与指板实验室）** — 浏览全指板多种把位指法、切换 **7 种音阶/调式视图**、使用 **和弦反查器**（点击指板反推和弦名称）、Web Audio 试听扫弦/分解，并使用 **实时调音器** 快速校准琴弦。
+4. **Collections（和弦收藏）** — 收藏常用和弦或保存自定义指法到个人和弦库。
+5. **Practice（练习记录）** — 使用内置计时器专注计时、记录练琴笔记，并通过 OKLCH 热力图直观查看每日练琴坚持度。
+6. **Settings（设置）** — 自定义浅色/深色模式、5 套 OKLCH 配色方案、默认调弦与左手模式、AI 识别/对齐引擎、`yt-dlp` 安装以及本地模型/媒体缓存清理。
+
+---
+
+## 技术架构与开发者指南
+
+### 技术栈
+
+- **前端：** React 19、TypeScript、Vite、基于 OKLCH 设计令牌的 CSS Modules（`src/styles/tokens.css`）、Lucide 图标与 Web Audio API（`src/audio/webAudioEngine.ts`）。
+- **桌面内核：** Tauri v2、Rust（2024 Edition）、`rusqlite`（内置 SQLite，启用 **WAL** 与 **FTS5** 全文检索）、`reqwest`（`rustls-tls`）、`tauri-plugin-opener`。
+- **可选本地 AI 与媒体桥接层（`src-tauri/python/`）：**
+  - 和弦识别（`analyze_audio.py`）：`puar-playground/btc-chord`、`crema_chords.onnx` 与 `ffmpeg` + `numpy` Chroma DSP 回退方案
+  - 音轨分离（`separate_karaoke.py`）：`demucs`（`htdemucs`）
+  - 歌词检索与对齐（`align_lyrics.py`、`src-tauri/src/lyrics.rs`）：LRCLIB + `stable-whisper`（`stable-ts`）与 `silero-vad`
+  - 模型下载管理（`manage_models.py`）+ `yt-dlp` 与 `ffmpeg` 媒体管线
+
+### 目录结构
+
+```text
+Kordora/
+├── assets/screenshots/     # README 预览截图（不打包进桌面安装包）
+├── public/                 # 静态 Web 资源（kordora.svg 图标与侧边栏标志）
+├── src/
+│   ├── audio/              # Web Audio 吉他合成器、节拍器与调音器
+│   ├── components/         # 通用 UI 组件、侧边栏与 SVG 和弦/指板图
+│   ├── domain/             # 乐理引擎、指法求解器、ChordPro 与 LRC 解析器
+│   ├── lib/                # 强类型 Tauri IPC 桥接（kordoraApi）
+│   ├── styles/             # 全局样式与 OKLCH 主题/配色令牌
+│   └── views/              # 6 大桌面工作室视图
+├── src-tauri/
+│   ├── icons/              # 桌面应用图标（.ico、.icns、PNG 与 SVG 源文件）
+│   ├── migrations/         # SQLite 建表脚本与 FTS5 索引配置
+│   ├── python/             # 本地 AI 与音频处理脚本
+│   └── src/                # Rust 命令层、数据库封装、AI 桥接与 YouTube 导入
+├── index.html
+└── package.json
+```
+
+### 环境要求与开发命令
+
+- **基础要求：** Node.js + npm、Rust 工具链（`rustup` / `cargo`）与 Tauri v2 系统构建依赖（Windows 下需 WebView2 与 MSVC Build Tools）。可选（用于 AI 分析与 YouTube 导入）：`ffmpeg`、Python 虚拟环境 `.venv`（`numpy`、`transformers`、`torch`、`demucs`、`stable-ts`）以及可在 **Settings** 中直接下载的 `yt-dlp`。
+
+```bash
+# 安装前端依赖
+npm install
+
+# 运行前端单元测试与 UI 测试（Vitest）
+npm test
+
+# TypeScript 类型检查与前端构建
+npm run build
+
+# 以开发模式启动 Tauri 桌面应用
+npm run tauri dev
+
+# 打包发布桌面安装包
+npm run tauri build
+```
+
+Rust 后端测试与静态检查：
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+```
