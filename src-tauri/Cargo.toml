@@ -3,6 +3,7 @@ name = "kordora"
 version = "0.1.0"
 description = "Kordora — Precision Guitar Studio, Chord Lab & AI Transcription"
 authors = ["Kordora"]
+license = "GPL-3.0-only"
 edition = "2024"
 
 [lib]

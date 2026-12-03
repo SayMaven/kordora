@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/Rust-1B1B1D?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
   <img src="https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL + FTS5" />
   <img src="https://img.shields.io/badge/Python-AI%20Pipeline-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python AI Pipeline" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-C41E3A?style=flat-square&logo=gnu&logoColor=white" alt="License: GPL v3" /></a>
 </p>
 
 **English** · [Bahasa Indonesia](README.id.md) · [简体中文](README.zh-CN.md)
@@ -137,3 +138,9 @@ Rust backend checks:
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
+
+---
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](LICENSE) file for full details.
