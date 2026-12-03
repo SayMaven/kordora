@@ -244,7 +244,7 @@ export const kordoraApi = {
     }
     return {
       name: 'Kordora',
-      version: '0.0.0',
+      version: '0.1.0',
       storageMode: 'browser-fallback',
       dbPath: 'localStorage',
     };

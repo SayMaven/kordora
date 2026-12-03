@@ -1,6 +1,6 @@
 [package]
 name = "kordora"
-version = "0.0.0"
+version = "0.1.0"
 description = "Kordora — Precision Guitar Studio, Chord Lab & AI Transcription"
 authors = ["Kordora"]
 edition = "2024"
