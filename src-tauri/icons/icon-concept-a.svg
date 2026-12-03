@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <!-- Midnight Amp solid squircle container -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="#181C26" stroke="#363E54" stroke-width="6" />
+
+  <!-- Clean aligned fretboard nut, 3 frets & 3 vertical strings -->
+  <rect x="148" y="120" width="212" height="14" rx="7" fill="#3A435C" />
+  <line x1="156" y1="212" x2="352" y2="212" stroke="#2B3246" stroke-width="10" stroke-linecap="round" />
+  <line x1="156" y1="302" x2="352" y2="302" stroke="#2B3246" stroke-width="10" stroke-linecap="round" />
+  <line x1="252" y1="130" x2="252" y2="390" stroke="#2B3246" stroke-width="10" stroke-linecap="round" />
+  <line x1="344" y1="130" x2="344" y2="390" stroke="#2B3246" stroke-width="10" stroke-linecap="round" />
+
+  <!-- K geometric chord structure: vertical fretboard stem + upper/lower chord spans -->
+  <line x1="156" y1="130" x2="156" y2="384" stroke="#F7F4ED" stroke-width="40" stroke-linecap="round" />
+  <line x1="176" y1="264" x2="344" y2="138" stroke="#F7F4ED" stroke-width="36" stroke-linecap="round" />
+  <line x1="232" y1="226" x2="344" y2="374" stroke="#F7F4ED" stroke-width="36" stroke-linecap="round" />
+
+  <!-- Root note dot (Terracotta) & Accent chord voicing dot (Cobalt) -->
+  <circle cx="344" cy="138" r="33" fill="#E06B3B" stroke="#181C26" stroke-width="7" />
+  <circle cx="344" cy="374" r="33" fill="#4B76FF" stroke="#181C26" stroke-width="7" />
+</svg>

@@ -60,7 +60,13 @@ export function Sidebar({
       <div className={styles.top}>
         <div className={styles.brandRow}>
           <div className={styles.brand}>
-            <span className={styles.brandMark}>K</span>
+            <img
+              src="/kordora.svg"
+              alt={collapsed ? 'Kordora' : ''}
+              className={styles.brandMarkImg}
+              width={28}
+              height={28}
+            />
             {!collapsed && <span>Kordora</span>}
           </div>
           <button
