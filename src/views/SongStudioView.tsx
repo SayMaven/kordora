@@ -68,16 +68,22 @@ function formatTimeSec(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-// Prefer G (7), C (0), D (2), E (4), A (9) in that ergonomic order for open-chord beginner capos.
-const EASY_OPEN_KEY_ORDER = [7, 0, 2, 4, 9];
+// Prefer G (7), C (0), D (2), E (4), A (9) for major keys; Em (4), Am (9), Dm (2) for minor keys.
+const EASY_OPEN_MAJOR_ORDER = [7, 0, 2, 4, 9];
+const EASY_OPEN_MINOR_ORDER = [4, 9, 2];
 
 function recommendBeginnerCapo(keyStr: string): number | null {
-  const rootMatch = /^([A-Ga-g][#b]?)/.exec(keyStr.trim());
+  const trimmed = keyStr.trim();
+  const rootMatch = /^([A-Ga-g][#b]?)(.*)$/.exec(trimmed);
   if (!rootMatch) return null;
   const pc = parseNote(rootMatch[1]);
-  if (pc === null || EASY_OPEN_KEY_ORDER.includes(pc)) return null;
+  if (pc === null) return null;
+  const suffix = rootMatch[2].trim().toLowerCase();
+  const isMinor = suffix.startsWith('m') && !suffix.startsWith('maj');
+  const order = isMinor ? EASY_OPEN_MINOR_ORDER : EASY_OPEN_MAJOR_ORDER;
+  if (order.includes(pc)) return null;
 
-  for (const targetPc of EASY_OPEN_KEY_ORDER) {
+  for (const targetPc of order) {
     const capo = mod12(pc - targetPc);
     if (capo >= 1 && capo <= 7) {
       return capo;
@@ -136,6 +142,8 @@ export function SongStudioView({
   const [capo, setCapo] = useState(song?.meta.capo ?? 0);
   const [bpm, setBpm] = useState(song?.meta.defaultBpm ?? 100);
   const [easyMode, setEasyMode] = useState(false);
+  const [easyNotice, setEasyNotice] = useState<string | null>(null);
+  const preEasyCapoRef = useRef<number | null>(null);
   const [showDiagrams, setShowDiagrams] = useState(true);
   const [showUsedStrip, setShowUsedStrip] = useState(true);
   const [autoFollow, setAutoFollow] = useState(true);
@@ -173,10 +181,12 @@ export function SongStudioView({
   const [quickEditChord, setQuickEditChord] = useState('');
   const [voicingIdx, setVoicingIdx] = useState(0);
 
-  // Local audio playback state
+  // Local audio playback state (dual-track for zero-gap vocal/instrumental crossfade)
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const instAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeCardRef = useRef<HTMLButtonElement | null>(null);
-  const pendingAudioSwapRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+  const crossfadeRafRef = useRef<number>(0);
+  const pendingVocalSwitchRef = useRef(false);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioTime, setAudioTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
@@ -186,6 +196,7 @@ export function SongStudioView({
   const [instrumentalPath, setInstrumentalPath] = useState<string | null>(null);
   const [preparingInstrumental, setPreparingInstrumental] = useState(false);
   const [karaokeNotice, setKaraokeNotice] = useState<string | null>(null);
+  const [songLoop, setSongLoop] = useState(false);
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
 
@@ -248,7 +259,15 @@ export function SongStudioView({
     setPreparingInstrumental(false);
     setKaraokeNotice(null);
     setFallbackNotice(null);
-    pendingAudioSwapRef.current = null;
+    setEasyMode(false);
+    setEasyNotice(null);
+    preEasyCapoRef.current = null;
+    if (crossfadeRafRef.current) {
+      window.cancelAnimationFrame(crossfadeRafRef.current);
+      crossfadeRafRef.current = 0;
+    }
+    pendingVocalSwitchRef.current = false;
+    setSongLoop(false);
     setLoopA(null);
     setLoopB(null);
     if (songId) {
@@ -280,20 +299,114 @@ export function SongStudioView({
       audioRef.current.playbackRate = playbackRate;
       audioRef.current.muted = audioMuted;
     }
+    if (instAudioRef.current) {
+      instAudioRef.current.playbackRate = playbackRate;
+      instAudioRef.current.muted = audioMuted;
+    }
   }, [playbackRate, audioMuted]);
 
   useEffect(() => {
     if (!audioPlaying) return;
     let rafId = 0;
     const tick = () => {
-      if (audioRef.current) {
-        setAudioTime(audioRef.current.currentTime);
+      const orig = audioRef.current;
+      const inst = instAudioRef.current;
+      if (orig) {
+        setAudioTime(orig.currentTime);
+        if (inst && inst.readyState >= 2) {
+          if (!orig.paused && inst.paused) {
+            inst.currentTime = orig.currentTime;
+            void inst.play().catch(() => {});
+          } else if (Math.abs(inst.currentTime - orig.currentTime) > 0.08) {
+            inst.currentTime = orig.currentTime;
+          }
+        }
       }
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
   }, [audioPlaying]);
+
+  useEffect(() => {
+    return () => {
+      if (crossfadeRafRef.current) {
+        window.cancelAnimationFrame(crossfadeRafRef.current);
+      }
+    };
+  }, []);
+
+  const seekAllAudio = (targetSec: number) => {
+    const safeSec = Math.max(0, targetSec);
+    if (audioRef.current) {
+      audioRef.current.currentTime = safeSec;
+    }
+    if (instAudioRef.current && instAudioRef.current.readyState >= 1) {
+      instAudioRef.current.currentTime = safeSec;
+    }
+    setAudioTime(safeSec);
+  };
+
+  const playAllAudio = async () => {
+    const orig = audioRef.current;
+    const inst = instAudioRef.current;
+    if (!orig) return;
+    if (inst && inst.readyState >= 1) {
+      inst.currentTime = orig.currentTime;
+      inst.playbackRate = playbackRate;
+      inst.muted = audioMuted;
+      void inst.play().catch(() => {});
+    }
+    await orig.play();
+  };
+
+  const pauseAllAudio = () => {
+    audioRef.current?.pause();
+    instAudioRef.current?.pause();
+  };
+
+  const crossfadeVocalMode = (toVocalOff: boolean) => {
+    if (crossfadeRafRef.current) {
+      window.cancelAnimationFrame(crossfadeRafRef.current);
+      crossfadeRafRef.current = 0;
+    }
+    const orig = audioRef.current;
+    const inst = instAudioRef.current;
+    if (!orig || !inst) {
+      if (orig) orig.volume = 1;
+      return;
+    }
+    inst.playbackRate = orig.playbackRate;
+    inst.muted = audioMuted;
+    if (inst.readyState >= 1 && Math.abs(inst.currentTime - orig.currentTime) > 0.04) {
+      inst.currentTime = orig.currentTime;
+    }
+    if (!orig.paused && inst.paused) {
+      void inst.play().catch(() => {});
+    }
+
+    const startOrig = orig.volume;
+    const startInst = inst.volume;
+    const targetOrig = toVocalOff ? 0 : 1;
+    const targetInst = toVocalOff ? 1 : 0;
+    const durationMs = 180;
+    const startedAt = performance.now();
+
+    const step = (now: number) => {
+      const elapsed = Math.min(1, (now - startedAt) / durationMs);
+      const eased = elapsed < 0.5
+        ? 2 * elapsed * elapsed
+        : 1 - Math.pow(-2 * elapsed + 2, 2) / 2;
+      orig.volume = Math.max(0, Math.min(1, startOrig + (targetOrig - startOrig) * eased));
+      inst.volume = Math.max(0, Math.min(1, startInst + (targetInst - startInst) * eased));
+      if (elapsed < 1) {
+        crossfadeRafRef.current = window.requestAnimationFrame(step);
+      } else {
+        crossfadeRafRef.current = 0;
+      }
+    };
+    crossfadeRafRef.current = window.requestAnimationFrame(step);
+  };
 
   // Metronome scheduler
   useEffect(() => {
@@ -835,29 +948,64 @@ export function SongStudioView({
     }
   };
 
+  const handleToggleEasyMode = () => {
+    if (!easyMode) {
+      const nextEasy = true;
+      setEasyMode(nextEasy);
+
+      // Compute Auto-Capo recommendation on sounding key if current key isn't already open-friendly
+      let autoCapoApplied: number | null = null;
+      const targetCapo = beginnerCapo;
+      if (targetCapo !== null && capo !== targetCapo) {
+        preEasyCapoRef.current = capo;
+        setCapo(targetCapo);
+        autoCapoApplied = targetCapo;
+      } else {
+        preEasyCapoRef.current = null;
+      }
+
+      if (song) {
+        const previewShift = transpose - (autoCapoApplied ?? capo);
+        const transposedPreview = transposeSong(song, previewShift);
+        const allChords = collectSongChords(transposedPreview);
+        const simplifiedCount = allChords.filter(
+          (ch) => simplifyChordSymbol(ch) !== ch,
+        ).length;
+        const parts: string[] = [];
+        if (autoCapoApplied !== null) {
+          parts.push(`Auto-Capo ${autoCapoApplied} (posisi grip terbuka)`);
+        }
+        if (simplifiedCount > 0) {
+          parts.push(`${simplifiedCount} chord kompleks disederhanakan`);
+        } else if (autoCapoApplied === null) {
+          parts.push('Semua chord di lagu ini sudah dalam bentuk dasar');
+        }
+        setEasyNotice(`Easy Chords aktif: ${parts.join(' · ')}.`);
+      }
+      return;
+    }
+
+    setEasyMode(false);
+    setEasyNotice(null);
+    if (preEasyCapoRef.current !== null) {
+      setCapo(preEasyCapoRef.current);
+      preEasyCapoRef.current = null;
+    }
+  };
+
   const handleToggleVocalMode = async () => {
     if (!songId || !song?.meta.audioPath || preparingInstrumental) return;
     setAnalyzeError(null);
 
-    const captureSwapState = () => {
-      const el = audioRef.current;
-      if (el) {
-        pendingAudioSwapRef.current = {
-          time: el.currentTime,
-          shouldPlay: !el.paused,
-        };
-      }
-    };
-
     if (vocalRemoved) {
-      captureSwapState();
       setVocalRemoved(false);
+      crossfadeVocalMode(false);
       return;
     }
 
     if (instrumentalPath) {
-      captureSwapState();
       setVocalRemoved(true);
+      crossfadeVocalMode(true);
       return;
     }
 
@@ -865,11 +1013,11 @@ export function SongStudioView({
     setKaraokeNotice('Memisahkan vokal...');
     try {
       const res = await kordoraApi.prepareInstrumentalTrack(songId);
+      pendingVocalSwitchRef.current = true;
       setInstrumentalPath(res.instrumentalPath);
-      captureSwapState();
-      setVocalRemoved(true);
       setKaraokeNotice(null);
     } catch (err) {
+      pendingVocalSwitchRef.current = false;
       setKaraokeNotice(null);
       setAnalyzeError(formatFriendlyError(err));
     } finally {
@@ -988,7 +1136,8 @@ export function SongStudioView({
           <button
             type="button"
             className={`${styles.toggleBtn} ${easyMode ? styles.toggleBtnActive : ''}`}
-            onClick={() => setEasyMode((v) => !v)}
+            onClick={handleToggleEasyMode}
+            title="Sederhanakan chord kompleks (maj7/m7/add9/slash) dan aktifkan Auto-Capo pemula bila nada dasar sulit"
           >
             Easy Chords
           </button>
@@ -1243,6 +1392,33 @@ export function SongStudioView({
             </section>
           )}
 
+          {easyMode && easyNotice && (
+            <div
+              role="status"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '7px 12px',
+                borderRadius: 'var(--r-md)',
+                border: '1px solid var(--c-accent)',
+                background: 'var(--c-accent-soft)',
+                fontSize: 12,
+              }}
+            >
+              <span>{easyNotice}</span>
+              <button
+                type="button"
+                className={styles.toggleBtn}
+                style={{ height: 24, fontSize: 11, padding: '0 8px' }}
+                onClick={handleToggleEasyMode}
+              >
+                Matikan Easy
+              </button>
+            </div>
+          )}
+
           {pendingReanalyzeMode && !analyzing && (
             <div
               role="alert"
@@ -1455,10 +1631,7 @@ export function SongStudioView({
                         isNext ? styles.cardNextReady : ''
                       } ${lowConf ? styles.ufretCardLowConf : ''}`}
                       onClick={() => {
-                        if (audioRef.current) {
-                          audioRef.current.currentTime = evt.start;
-                          setAudioTime(evt.start);
-                        }
+                        seekAllAudio(evt.start);
                         handleSelectChord(shown, idx);
                       }}
                       title={`${formatTimeSec(evt.start)}–${formatTimeSec(evt.end)} (confidence ${Math.round(
@@ -1548,9 +1721,8 @@ export function SongStudioView({
                                 isNext ? styles.cardNextReady : ''
                               }`}
                               onClick={() => {
-                                if (t.start !== undefined && audioRef.current) {
-                                  audioRef.current.currentTime = t.start;
-                                  setAudioTime(t.start);
+                                if (t.start !== undefined) {
+                                  seekAllAudio(t.start);
                                 }
                                 handleSelectChord(shown, findTimelineIndexByStart(t.start));
                               }}
@@ -1609,9 +1781,8 @@ export function SongStudioView({
                                     tokNext ? styles.cardNextReady : ''
                                   }`}
                                   onClick={() => {
-                                    if (tok.start !== undefined && audioRef.current) {
-                                      audioRef.current.currentTime = tok.start;
-                                      setAudioTime(tok.start);
+                                    if (tok.start !== undefined) {
+                                      seekAllAudio(tok.start);
                                     }
                                     handleSelectChord(shown, findTimelineIndexByStart(tok.start));
                                   }}
@@ -2088,32 +2259,37 @@ export function SongStudioView({
             <audio
               ref={audioRef}
               muted={audioMuted}
-              src={
-                resolveAudioSrc(
-                  vocalRemoved && instrumentalPath ? instrumentalPath : song.meta.audioPath,
-                ) ?? undefined
-              }
+              preload="auto"
+              src={resolveAudioSrc(song.meta.audioPath) ?? undefined}
               onLoadedMetadata={(e) => {
                 const el = e.currentTarget;
                 const d = el.duration;
                 if (Number.isFinite(d) && d > 0) setAudioDuration(d);
                 el.playbackRate = playbackRate;
                 el.muted = audioMuted;
-                const swap = pendingAudioSwapRef.current;
-                if (swap) {
-                  pendingAudioSwapRef.current = null;
-                  el.currentTime = Math.min(swap.time, Number.isFinite(d) && d > 0 ? d : swap.time);
-                  if (swap.shouldPlay) {
-                    void el.play();
-                  }
-                }
+                el.volume = vocalRemoved && instrumentalPath ? 0 : 1;
               }}
               onDurationChange={(e) => {
                 const d = e.currentTarget.duration;
                 if (Number.isFinite(d) && d > 0) setAudioDuration(d);
               }}
-              onPlay={() => setAudioPlaying(true)}
-              onPause={() => setAudioPlaying(false)}
+              onPlay={() => {
+                setAudioPlaying(true);
+                const inst = instAudioRef.current;
+                const orig = audioRef.current;
+                if (inst && orig && inst.readyState >= 1) {
+                  inst.currentTime = orig.currentTime;
+                  inst.playbackRate = playbackRate;
+                  inst.muted = audioMuted;
+                  if (inst.paused) void inst.play().catch(() => {});
+                }
+              }}
+              onPause={() => {
+                setAudioPlaying(false);
+                if (instAudioRef.current && !instAudioRef.current.paused) {
+                  instAudioRef.current.pause();
+                }
+              }}
               onTimeUpdate={(e) => {
                 const t = e.currentTarget.currentTime;
                 setAudioTime(t);
@@ -2122,22 +2298,56 @@ export function SongStudioView({
                   setAudioDuration(d);
                 }
                 if (loopA !== null && loopB !== null && loopB > loopA && t >= loopB) {
-                  e.currentTarget.currentTime = loopA;
+                  seekAllAudio(loopA);
                 }
               }}
-              onEnded={() => setAudioPlaying(false)}
+              onEnded={() => {
+                if (songLoop && !(loopA !== null && loopB !== null && loopB > loopA)) {
+                  seekAllAudio(0);
+                  void playAllAudio().catch(() => setAudioPlaying(false));
+                } else {
+                  pauseAllAudio();
+                  setAudioPlaying(false);
+                }
+              }}
             />
+
+            {instrumentalPath && (
+              <audio
+                ref={instAudioRef}
+                muted={audioMuted}
+                preload="auto"
+                src={resolveAudioSrc(instrumentalPath) ?? undefined}
+                onLoadedMetadata={(e) => {
+                  const inst = e.currentTarget;
+                  const orig = audioRef.current;
+                  inst.playbackRate = playbackRate;
+                  inst.muted = audioMuted;
+                  inst.volume = vocalRemoved ? 1 : 0;
+                  if (orig) {
+                    inst.currentTime = orig.currentTime;
+                    if (!orig.paused) {
+                      void inst.play().catch(() => {});
+                    }
+                  }
+                  if (pendingVocalSwitchRef.current) {
+                    pendingVocalSwitchRef.current = false;
+                    setVocalRemoved(true);
+                    crossfadeVocalMode(true);
+                  }
+                }}
+              />
+            )}
 
             <button
               type="button"
               className={`${styles.toggleBtn} ${audioPlaying ? styles.toggleBtnActive : ''}`}
               onClick={() => {
-                const el = audioRef.current;
-                if (!el) return;
+                if (!audioRef.current) return;
                 if (audioPlaying) {
-                  el.pause();
+                  pauseAllAudio();
                 } else {
-                  void el.play();
+                  void playAllAudio();
                 }
               }}
             >
@@ -2165,22 +2375,44 @@ export function SongStudioView({
                 Number.isFinite(audioDuration) && audioDuration > 0
                   ? audioDuration
                   : timelineEndSec;
+              const aPct =
+                loopA !== null && effectiveDuration > 0
+                  ? Math.max(0, Math.min(100, (loopA / effectiveDuration) * 100))
+                  : null;
+              const bPct =
+                loopB !== null && effectiveDuration > 0
+                  ? Math.max(0, Math.min(100, (loopB / effectiveDuration) * 100))
+                  : null;
               return (
                 <>
-                  <input
-                    type="range"
-                    min={0}
-                    max={effectiveDuration || 1}
-                    step={0.1}
-                    value={Math.min(audioTime, effectiveDuration || audioTime)}
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
-                      setAudioTime(next);
-                      if (audioRef.current) audioRef.current.currentTime = next;
-                    }}
-                    aria-label="Posisi audio"
-                    style={{ flex: 1, minWidth: 120 }}
-                  />
+                  <div className={styles.seekWrap}>
+                    {aPct !== null && bPct !== null && bPct > aPct && (
+                      <div
+                        className={styles.seekLoopHighlight}
+                        style={{ left: `${aPct}%`, width: `${bPct - aPct}%` }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {aPct !== null && (
+                      <div
+                        className={styles.seekMarkerA}
+                        style={{ left: `${aPct}%` }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <input
+                      type="range"
+                      min={0}
+                      max={effectiveDuration || 1}
+                      step={0.1}
+                      value={Math.min(audioTime, effectiveDuration || audioTime)}
+                      onChange={(e) => {
+                        seekAllAudio(Number(e.target.value));
+                      }}
+                      aria-label="Posisi audio"
+                      style={{ width: '100%', position: 'relative', zIndex: 1 }}
+                    />
+                  </div>
 
                   <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
                     {formatTimeSec(audioTime)} / {formatTimeSec(effectiveDuration)}
@@ -2210,7 +2442,7 @@ export function SongStudioView({
                 vocalRemoved
                   ? 'Mode Tanpa Vokal aktif — klik untuk kembali ke audio asli dengan vokal'
                   : instrumentalPath
-                    ? 'Buang vokal secara instan (trek instrumental sudah tersedia)'
+                    ? 'Crossfade halus ke instrumental (tanpa vokal)'
                     : 'Pisahkan & matikan suara vokal (Demucs) agar bisa sambil bernyanyi'
               }
             >
@@ -2222,26 +2454,71 @@ export function SongStudioView({
                   : 'Tanpa Vokal'}
             </button>
 
-            <button
-              type="button"
-              className={`${styles.toggleBtn} ${loopA !== null && loopB !== null ? styles.toggleBtnActive : ''}`}
-              onClick={() => {
-                if (loopA === null) setLoopA(audioTime);
-                else if (loopB === null) setLoopB(Math.max(loopA + 1, audioTime));
-                else {
-                  setLoopA(null);
-                  setLoopB(null);
+            <div className={styles.loopCapsule} role="group" aria-label="Kontrol pengulangan">
+              <button
+                type="button"
+                className={`${styles.loopSegBtn} ${songLoop && loopA === null ? styles.loopSegActive : ''}`}
+                onClick={() => {
+                  if (loopA !== null) {
+                    setLoopA(null);
+                    setLoopB(null);
+                    setSongLoop(true);
+                  } else {
+                    setSongLoop((v) => !v);
+                  }
+                }}
+                title={
+                  songLoop && loopA === null
+                    ? 'Loop seluruh lagu aktif — klik untuk mematikan'
+                    : 'Ulangi seluruh lagu otomatis dari awal saat selesai'
                 }
-              }}
-              title="Set A-B Loop (klik 1: A, klik 2: B, klik 3: Reset)"
-            >
-              <Repeat size={13} />
-              {loopA === null
-                ? 'Loop'
-                : loopB === null
-                  ? `A:${formatTimeSec(loopA)}`
-                  : `${formatTimeSec(loopA)}–${formatTimeSec(loopB)}`}
-            </button>
+              >
+                <Repeat size={13} />
+                {songLoop && loopA === null ? 'Loop: ON' : 'Loop'}
+              </button>
+              <span className={styles.loopDivider} aria-hidden="true" />
+              <button
+                type="button"
+                className={`${styles.loopSegBtn} ${
+                  loopA !== null && loopB !== null
+                    ? styles.loopSegActive
+                    : loopA !== null
+                      ? styles.loopSegPending
+                      : ''
+                }`}
+                onClick={() => {
+                  if (loopA === null) {
+                    setSongLoop(false);
+                    setLoopA(audioTime);
+                  } else if (loopB === null) {
+                    const nextB = Math.max(loopA + 1, audioTime);
+                    setLoopB(nextB);
+                    seekAllAudio(loopA);
+                  } else {
+                    setLoopA(null);
+                    setLoopB(null);
+                  }
+                }}
+                title={
+                  loopA === null
+                    ? 'Klik untuk menandai titik awal (A)'
+                    : loopB === null
+                      ? 'Titik A ditandai — klik lagi untuk mengunci titik akhir (B) & mulai mengulang'
+                      : 'Loop A–B aktif — klik untuk reset'
+                }
+              >
+                {loopA === null ? (
+                  'A–B'
+                ) : loopB === null ? (
+                  `A ${formatTimeSec(loopA)} → B`
+                ) : (
+                  <>
+                    {formatTimeSec(loopA)}–{formatTimeSec(loopB)}
+                    <X size={12} />
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         ) : (
           <div className={styles.controlGroup}>

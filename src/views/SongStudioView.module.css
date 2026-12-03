@@ -561,3 +561,82 @@
   background: var(--c-root);
   transform: scale(1.25);
 }
+
+.loopCapsule {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  overflow: hidden;
+}
+
+.loopSegBtn {
+  height: 100%;
+  padding: 0 9px;
+  border: none;
+  background: transparent;
+  color: var(--c-ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.loopSegBtn:hover {
+  background: var(--c-panel);
+}
+
+.loopSegActive {
+  background: var(--c-accent);
+  color: var(--c-accent-ink);
+}
+
+.loopSegActive:hover {
+  background: var(--c-accent);
+}
+
+.loopSegPending {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-weight: 600;
+}
+
+.loopDivider {
+  width: 1px;
+  height: 18px;
+  background: var(--c-border);
+  flex-shrink: 0;
+}
+
+.seekWrap {
+  position: relative;
+  flex: 1;
+  min-width: 120px;
+  display: flex;
+  align-items: center;
+}
+
+.seekLoopHighlight {
+  position: absolute;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--c-accent-soft);
+  border: 1px solid var(--c-accent);
+  pointer-events: none;
+}
+
+.seekMarkerA {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--c-accent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
