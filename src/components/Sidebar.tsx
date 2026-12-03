@@ -8,6 +8,7 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Play,
   Settings,
   Sun,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ interface SidebarProps {
   onToggleTheme: () => void;
   leftHanded: boolean;
   onToggleLeftHanded: () => void;
+  activeSongTitle?: string | null;
 }
 
 const NAV_ITEMS: readonly {
@@ -31,12 +33,12 @@ const NAV_ITEMS: readonly {
   label: string;
   Icon: typeof Library;
 }[] = [
-  { id: 'library', label: 'Library & Import', Icon: Library },
+  { id: 'library', label: 'Library', Icon: Library },
   { id: 'studio', label: 'Song Studio', Icon: Disc3 },
   { id: 'lab', label: 'Chord & Fret Lab', Icon: Guitar },
   { id: 'collections', label: 'Collections', Icon: Bookmark },
-  { id: 'practice', label: 'Practice & Insights', Icon: Activity },
-  { id: 'settings', label: 'Pengaturan', Icon: Settings },
+  { id: 'practice', label: 'Practice', Icon: Activity },
+  { id: 'settings', label: 'Settings', Icon: Settings },
 ];
 
 export function Sidebar({
@@ -48,32 +50,27 @@ export function Sidebar({
   onToggleTheme,
   leftHanded,
   onToggleLeftHanded,
+  activeSongTitle,
 }: SidebarProps) {
   return (
     <aside
       className={`${styles.sidebar} ${collapsed ? styles.collapsed : ''}`}
-      aria-label="Navigasi utama"
+      aria-label="Primary navigation"
     >
       <div className={styles.top}>
         <div className={styles.brandRow}>
           <div className={styles.brand}>
             <span className={styles.brandMark}>K</span>
-            {!collapsed && (
-              <>
-                <span>Kordora</span>
-                <span className={styles.version}>v0.0.0</span>
-              </>
-            )}
+            {!collapsed && <span>Kordora</span>}
           </div>
           <button
             type="button"
-            className={styles.iconBtn}
-            style={{ width: 'auto', padding: 5 }}
+            className={styles.collapseBtn}
             onClick={onToggleCollapse}
-            title={collapsed ? 'Perluas sidebar' : 'Lipat sidebar'}
-            aria-label={collapsed ? 'Perluas sidebar' : 'Lipat sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
           </button>
         </div>
 
@@ -89,37 +86,47 @@ export function Sidebar({
                 title={label}
                 aria-current={active ? 'page' : undefined}
               >
-                <Icon size={17} strokeWidth={1.8} />
+                <Icon size={17} strokeWidth={1.85} />
                 {!collapsed && <span>{label}</span>}
               </button>
             );
           })}
         </nav>
+
+        {!collapsed && activeSongTitle && route !== 'studio' && (
+          <button
+            type="button"
+            className={styles.nowPlayingCard}
+            onClick={() => onSelectRoute('studio')}
+            title={`Resume ${activeSongTitle} in Song Studio`}
+          >
+            <span className={styles.nowPlayingEyebrow}>
+              <Play size={10} fill="currentColor" /> Active Track
+            </span>
+            <span className={styles.nowPlayingTitle}>{activeSongTitle}</span>
+          </button>
+        )}
       </div>
 
       <div className={styles.footer}>
         <button
           type="button"
-          className={styles.iconBtn}
+          className={`${styles.iconBtn} ${leftHanded ? styles.iconBtnActive : ''}`}
           onClick={onToggleLeftHanded}
-          title={leftHanded ? 'Mode Kidal (Aktif)' : 'Mode Kanan (Default)'}
+          title={leftHanded ? 'Left-Handed mode enabled' : 'Right-Handed mode (default)'}
         >
-          <Hand size={15} strokeWidth={1.8} />
-          {!collapsed && (
-            <span>{leftHanded ? 'Left-Handed: ON' : 'Left-Handed: OFF'}</span>
-          )}
+          <Hand size={15} strokeWidth={1.85} />
+          {!collapsed && <span>{leftHanded ? 'Left-Handed: ON' : 'Left-Handed: OFF'}</span>}
         </button>
 
         <button
           type="button"
           className={styles.iconBtn}
           onClick={onToggleTheme}
-          title={theme === 'light' ? 'Switch ke Midnight Amp' : 'Switch ke Warm Paper'}
+          title={theme === 'light' ? 'Switch to Midnight Amp (Dark)' : 'Switch to Warm Paper (Light)'}
         >
           {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-          {!collapsed && (
-            <span>{theme === 'light' ? 'Midnight Amp' : 'Warm Paper'}</span>
-          )}
+          {!collapsed && <span>{theme === 'light' ? 'Midnight Amp' : 'Warm Paper'}</span>}
         </button>
       </div>
     </aside>

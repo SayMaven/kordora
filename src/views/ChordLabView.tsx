@@ -220,7 +220,7 @@ export function ChordLabView({
   return (
     <div className={styles.page}>
       <div className={styles.toolbar}>
-        <div className={styles.tabRow} role="tablist" aria-label="Mode Laboratorium">
+        <div className={styles.tabRow} role="tablist" aria-label="Lab Mode">
           {(
             [
               ['dictionary', 'Chord & Voicings'],
@@ -248,7 +248,7 @@ export function ChordLabView({
             className={styles.select}
             value={tuning.id}
             onChange={(e) => onChangeTuning(e.target.value)}
-            aria-label="Pilih Tuning"
+            aria-label="Select Tuning"
           >
             {Object.values(TUNING_PRESETS).map((preset) => (
               <option key={preset.id} value={preset.id}>
@@ -259,11 +259,11 @@ export function ChordLabView({
         </label>
       </div>
 
-      {tab !== 'tuner' && tab !== 'reverse' && (
-        <section className={styles.card}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+      {(tab === 'dictionary' || tab === 'scales') && (
+        <div className={styles.labSplit}>
+          <aside className={styles.card} aria-label="Chord & Scale Selector">
             <div>
-              <div style={{ fontSize: 11, color: 'var(--c-muted)', marginBottom: 6 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', color: 'var(--c-muted)', marginBottom: 8 }}>
                 ROOT NOTE
               </div>
               <div className={styles.chipRow}>
@@ -281,155 +281,157 @@ export function ChordLabView({
             </div>
 
             {tab === 'dictionary' && (
+              <>
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', color: 'var(--c-muted)', marginBottom: 8 }}>
+                    DIATONIC {NOTES[root]} MAJOR
+                  </div>
+                  <div className={styles.chipRow}>
+                    {diatonics.map((d) => (
+                      <button
+                        key={d.roman}
+                        type="button"
+                        className={styles.chip}
+                        onClick={() => {
+                          setRoot(d.root);
+                          setQual(d.qualKey);
+                        }}
+                      >
+                        <span style={{ color: 'var(--c-muted)', marginRight: 4 }}>{d.roman}</span>
+                        {d.symbol}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {QUALITY_GROUPS.map((grp) => (
+                    <div key={grp.label}>
+                      <div style={{ fontSize: 11, color: 'var(--c-muted)', marginBottom: 5 }}>
+                        {grp.label}
+                      </div>
+                      <div className={styles.chipRow}>
+                        {grp.qualities.map((q) => (
+                          <button
+                            key={q}
+                            type="button"
+                            className={`${styles.chip} ${qual === q ? styles.chipActive : ''}`}
+                            onClick={() => setQual(q)}
+                          >
+                            {formatChordSymbol(root, q)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {tab === 'scales' && (
               <div>
-                <div style={{ fontSize: 11, color: 'var(--c-muted)', marginBottom: 6 }}>
-                  DIATONIC {NOTES[root]} MAJOR
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', color: 'var(--c-muted)', marginBottom: 8 }}>
+                  SCALE TYPE
                 </div>
                 <div className={styles.chipRow}>
-                  {diatonics.map((d) => (
+                  {(Object.keys(SCALE_LABELS) as ScaleType[]).map((sType) => (
                     <button
-                      key={d.roman}
+                      key={sType}
                       type="button"
-                      className={styles.chip}
-                      onClick={() => {
-                        setRoot(d.root);
-                        setQual(d.qualKey);
-                      }}
+                      className={`${styles.chip} ${scaleType === sType ? styles.chipActive : ''}`}
+                      onClick={() => setScaleType(sType)}
                     >
-                      <span style={{ color: 'var(--c-muted)', marginRight: 4 }}>{d.roman}</span>
-                      {d.symbol}
+                      {SCALE_LABELS[sType]}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-          </div>
+          </aside>
 
-          {tab === 'dictionary' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 }}>
-              {QUALITY_GROUPS.map((grp) => (
-                <div key={grp.label} className={styles.chipRow}>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      color: 'var(--c-muted)',
-                      minWidth: 120,
-                      alignSelf: 'center',
-                    }}
-                  >
-                    {grp.label}
+          <div>
+            {tab === 'dictionary' && (
+              <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <h2 style={{ margin: 0, fontSize: 18 }}>
+                    <span className="mono">{activeChordTitle}</span> — {voicings.length} Voicings
+                  </h2>
+                  <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>
+                    Click Strum to audition · Bookmark to save
                   </span>
-                  {grp.qualities.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      className={`${styles.chip} ${qual === q ? styles.chipActive : ''}`}
-                      onClick={() => setQual(q)}
-                    >
-                      {formatChordSymbol(root, q)}
-                    </button>
-                  ))}
                 </div>
-              ))}
-            </div>
-          )}
 
-          {tab === 'scales' && (
-            <div className={styles.chipRow} style={{ marginTop: 6 }}>
-              {(Object.keys(SCALE_LABELS) as ScaleType[]).map((sType) => (
-                <button
-                  key={sType}
-                  type="button"
-                  className={`${styles.chip} ${scaleType === sType ? styles.chipActive : ''}`}
-                  onClick={() => setScaleType(sType)}
-                >
-                  {SCALE_LABELS[sType]}
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {tab === 'dictionary' && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-            <h2 style={{ margin: 0, fontSize: 18 }}>
-              <span className="mono">{activeChordTitle}</span> — {voicings.length} Voicing
-            </h2>
-            <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>
-              Klik diagram atau tombol Strum untuk mendengar
-            </span>
-          </div>
-
-          {voicings.length === 0 ? (
-            <div className={styles.card}>
-              Tidak ditemukan voicing nyaman pada tuning ini dalam jangkauan 4 fret.
-            </div>
-          ) : (
-            <div className={styles.grid}>
-              {voicings.map((v, idx) => (
-                <div key={`${v.frets.join('-')}-${idx}`} className={styles.voicingCard}>
-                  <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--c-muted)' }}>
-                    <span className="mono">{v.pos === 0 ? 'Open' : `Fret ${v.pos}`}</span>
-                    <span className="mono">{v.source}</span>
+                {voicings.length === 0 ? (
+                  <div className={styles.card}>
+                    No comfortable voicing found in this tuning within a 4-fret span.
                   </div>
+                ) : (
+                  <div className={styles.grid}>
+                    {voicings.map((v, idx) => (
+                      <div key={`${v.frets.join('-')}-${idx}`} className={styles.voicingCard}>
+                        <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--c-muted)' }}>
+                          <span className="mono">{v.pos === 0 ? 'Open' : `Fret ${v.pos}`}</span>
+                          <span className="mono">{v.source}</span>
+                        </div>
 
-                  <ChordDiagramSvg
-                    frets={v.frets}
-                    rootPc={v.root}
-                    tuning={tuning}
-                    leftHanded={leftHanded}
-                    size="md"
-                    title={v.name}
-                  />
+                        <ChordDiagramSvg
+                          frets={v.frets}
+                          rootPc={v.root}
+                          tuning={tuning}
+                          leftHanded={leftHanded}
+                          size="md"
+                          title={v.name}
+                        />
 
-                  <div className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
-                    {v.frets.join(' ')}
+                        <div className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
+                          {v.frets.join(' ')}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 6, width: '100%', justifyContent: 'center' }}>
+                          <button
+                            type="button"
+                            className={styles.btnSecondary}
+                            onClick={() => strumMidiNotes(v.midiNotes)}
+                          >
+                            <Volume2 size={13} /> Strum
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.btnSecondary}
+                            onClick={() => onSaveChord(v)}
+                            title="Save to Collections"
+                          >
+                            <BookmarkPlus size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
+                )}
+              </section>
+            )}
 
-                  <div style={{ display: 'flex', gap: 6, width: '100%', justifyContent: 'center' }}>
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      onClick={() => strumMidiNotes(v.midiNotes)}
-                    >
-                      <Volume2 size={13} /> Strum
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.btnSecondary}
-                      onClick={() => onSaveChord(v)}
-                      title="Simpan ke Collections"
-                    >
-                      <BookmarkPlus size={13} />
-                    </button>
-                  </div>
+            {tab === 'scales' && (
+              <section className={styles.card} style={{ gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>
+                    {NOTES[root]} {SCALE_LABELS[scaleType]}
+                  </h2>
+                  <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>
+                    Click any fret to hear the note · Root highlighted
+                  </span>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {tab === 'scales' && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>
-              {NOTES[root]} {SCALE_LABELS[scaleType]}
-            </h2>
-            <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>
-              Klik fret mana saja untuk membunyikan nadanya • Penanda terakota = Root
-            </span>
+                <InteractiveFretboard
+                  tuning={tuning}
+                  leftHanded={leftHanded}
+                  scaleRoot={root}
+                  scaleType={scaleType}
+                  onPlayNote={(midi) => playPluckedMidi(midi)}
+                />
+              </section>
+            )}
           </div>
-          <InteractiveFretboard
-            tuning={tuning}
-            leftHanded={leftHanded}
-            scaleRoot={root}
-            scaleType={scaleType}
-            onPlayNote={(midi) => playPluckedMidi(midi)}
-          />
-        </section>
+        </div>
       )}
 
       {tab === 'reverse' && (
@@ -439,7 +441,7 @@ export function ChordLabView({
               <div>
                 <h2 style={{ margin: 0, fontSize: 16 }}>Reverse Chord Finder</h2>
                 <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--c-muted)' }}>
-                  Klik titik pada fretboard untuk merangkai fingering Anda sendiri.
+                  Click fret positions below to identify matching chord names.
                 </p>
               </div>
               <button
@@ -447,7 +449,7 @@ export function ChordLabView({
                 className={styles.btnSecondary}
                 onClick={() => setReverseFrets(new Array(tuning.midi.length).fill('x'))}
               >
-                <RotateCcw size={13} /> Reset Fret
+                <RotateCcw size={13} /> Reset Frets
               </button>
             </div>
 
@@ -457,7 +459,7 @@ export function ChordLabView({
               </span>
               {reverseMatches.length === 0 ? (
                 <span style={{ fontSize: 12, color: 'var(--c-muted)' }}>
-                  Pilih minimal 2–3 senar untuk mendeteksi nama chord.
+                  Select at least 2–3 strings to detect chord names.
                 </span>
               ) : (
                 reverseMatches.map((m) => (
@@ -510,25 +512,25 @@ export function ChordLabView({
         const isFar = Boolean(reading) && Math.abs(relativeCents) > 20;
 
         let guideText = tunerActive
-          ? 'Petik satu senar gitar yang ingin disetem...'
-          : 'Klik "Aktifkan Mikrofon" untuk mulai menyetem gitar';
+          ? 'Pluck a single guitar string to detect pitch...'
+          : 'Click "Enable Microphone" to start tuning';
         let guideClass = styles.tunerStatusIdle;
 
         if (reading) {
           if (Math.abs(relativeCents) <= 5) {
-            guideText = 'PAS! Nada sudah tepat';
+            guideText = 'IN TUNE!';
             guideClass = styles.tunerStatusOk;
           } else if (relativeCents < -5) {
             guideText =
               relativeCents < -120
-                ? 'Terlalu rendah — Kencangkan senar jauh lagi ↑'
-                : `Terlalu rendah (${relativeCents} cents) — Kencangkan / Putar Naik ↑`;
+                ? 'Too flat — Tighten string higher ↑'
+                : `Flat (${relativeCents} cents) — Tune up ↑`;
             guideClass = isFar ? styles.tunerStatusDanger : styles.tunerStatusWarn;
           } else {
             guideText =
               relativeCents > 120
-                ? 'Terlalu tinggi — Kendurkan senar turun ↓'
-                : `Terlalu tinggi (+${relativeCents} cents) — Kendurkan / Putar Turun ↓`;
+                ? 'Too sharp — Loosen string lower ↓'
+                : `Sharp (+${relativeCents} cents) — Tune down ↓`;
             guideClass = isFar ? styles.tunerStatusDanger : styles.tunerStatusWarn;
           }
         }
@@ -539,12 +541,12 @@ export function ChordLabView({
               <div className={styles.tunerHeader}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: 16 }}>
-                    Tuner Gitar Real-Time · {tuning.name}
+                    Real-Time Guitar Tuner · {tuning.name}
                   </h2>
                   <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--c-muted)' }}>
                     {lockedStringIdx !== null
-                      ? `Terkunci pada Senar ${tuning.midi.length - lockedStringIdx} (${targetNote}). Klik lagi kartu senar untuk kembali ke mode otomatis.`
-                      : 'Mode Otomatis: petik senar mana saja atau klik salah satu kartu senar di bawah untuk mengunci target & mendengar nada patokan.'}
+                      ? `Locked on String ${tuning.midi.length - lockedStringIdx} (${targetNote}). Click the card again for auto mode.`
+                      : 'Auto Mode: pluck any string or click a string card below to lock target & hear reference pitch.'}
                   </p>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -554,7 +556,7 @@ export function ChordLabView({
                       className={styles.btnSecondary}
                       onClick={() => setLockedStringIdx(null)}
                     >
-                      Mode Otomatis
+                      Auto Mode
                     </button>
                   )}
                   <button
@@ -563,7 +565,7 @@ export function ChordLabView({
                     onClick={() => void toggleTuner()}
                   >
                     {tunerActive ? <MicOff size={15} /> : <Mic size={15} />}
-                    {tunerActive ? 'Matikan Mikrofon' : 'Aktifkan Mikrofon'}
+                    {tunerActive ? 'Disable Microphone' : 'Enable Microphone'}
                   </button>
                 </div>
               </div>
@@ -592,10 +594,10 @@ export function ChordLabView({
                           setLockedStringIdx((prev) => (prev === idx ? null : idx));
                         }
                       }}
-                      title={`Klik untuk ${lockedStringIdx === idx ? 'lepas kunci' : `kunci target ke Senar ${stringNum} (${noteLabel})`}`}
+                      title={`Click to ${lockedStringIdx === idx ? 'unlock' : `lock target to String ${stringNum} (${noteLabel})`}`}
                     >
                       <span className={styles.tunerStringNum}>
-                        Senar {stringNum} {isDone ? '✓' : ''}
+                        String {stringNum} {isDone ? '✓' : ''}
                       </span>
                       <span className={styles.tunerStringNote}>{noteLabel}</span>
                       <span className={styles.tunerStringHz}>{freq.toFixed(1)} Hz</span>
@@ -606,10 +608,10 @@ export function ChordLabView({
                           e.stopPropagation();
                           playPluckedMidi(midi);
                         }}
-                        title={`Bunyikan nada patokan Senar ${stringNum} (${noteLabel})`}
+                        title={`Play reference tone for String ${stringNum} (${noteLabel})`}
                       >
                         <Volume2 size={11} />
-                        Dengar
+                        Tone
                       </button>
                     </div>
                   );
@@ -619,8 +621,8 @@ export function ChordLabView({
               <div className={styles.tunerDisplay}>
                 <div className="mono" style={{ fontSize: 12, color: 'var(--c-muted)' }}>
                   {targetIdx !== null && targetNote && targetFreq
-                    ? `Target: Senar ${targetStringNum} · ${targetNote} (${targetFreq.toFixed(1)} Hz)`
-                    : 'Target: Menunggu deteksi senar'}
+                    ? `Target: String ${targetStringNum} · ${targetNote} (${targetFreq.toFixed(1)} Hz)`
+                    : 'Target: Waiting for string pitch'}
                 </div>
 
                 <div
@@ -645,7 +647,7 @@ export function ChordLabView({
 
                 <div className={styles.tunerGaugeWrap}>
                   <div className={styles.tunerMeter}>
-                    <div className={styles.tunerSweetSpot} title="Zona Pas (±5 cents)" />
+                    <div className={styles.tunerSweetSpot} title="In-tune zone (±5 cents)" />
                     <div
                       className={styles.tunerNeedle}
                       style={{
@@ -661,18 +663,18 @@ export function ChordLabView({
                     />
                   </div>
                   <div className={styles.tunerTicks}>
-                    <span>-50 (Rendah)</span>
+                    <span>-50 (Flat)</span>
                     <span>-25</span>
-                    <span style={{ color: 'var(--g4)', fontWeight: 700 }}>0 (PAS)</span>
+                    <span style={{ color: 'var(--g4)', fontWeight: 700 }}>0 (IN TUNE)</span>
                     <span>+25</span>
-                    <span>+50 (Tinggi)</span>
+                    <span>+50 (Sharp)</span>
                   </div>
                 </div>
 
                 <div className="mono" style={{ fontSize: 12, color: 'var(--c-muted)' }}>
                   {reading
-                    ? `Terbaca: ${reading.frequency.toFixed(1)} Hz`
-                    : 'Tips: petik 1 senar saja dengan jelas di ruangan yang tenang.'}
+                    ? `Detected: ${reading.frequency.toFixed(1)} Hz`
+                    : 'Tip: pluck one clean string at a time in a quiet room.'}
                 </div>
               </div>
 

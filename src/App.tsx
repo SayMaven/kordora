@@ -6,7 +6,6 @@ import type { ChordVoicing, KordoraSong } from './domain/types';
 import {
   buildSaveSongInput,
   kordoraApi,
-  type AppInfo,
   type ChordCollectionItem,
   type PracticeLogRecord,
   type SongRecord,
@@ -28,36 +27,39 @@ import styles from './App.module.css';
 
 const ROUTE_TITLES: Record<StudioRoute, { title: string; subtitle: string }> = {
   library: {
-    title: 'Library & Import',
-    subtitle: 'Local-first lagu, ChordPro, dan intake audio AI',
+    title: 'Library',
+    subtitle: 'Your songs, ChordPro sheets, and audio imports',
   },
   studio: {
     title: 'Song Studio',
-    subtitle: 'Capo, Transpose, Auto-Scroll, Metronome & Chord Inspector',
+    subtitle: 'Player, synchronized chords, and lyrics workspace',
   },
   lab: {
-    title: 'Chord & Fretboard Lab',
-    subtitle: 'Voicing, Scale Explorer, Reverse Finder & Tuner',
+    title: 'Chord & Fret Lab',
+    subtitle: 'Voicings, scale explorer, reverse finder, and tuner',
   },
   collections: {
     title: 'Collections',
-    subtitle: 'Chord favorit & custom voicing tersimpan',
+    subtitle: 'Saved chords and custom guitar voicings',
   },
   practice: {
-    title: 'Practice & Insights',
-    subtitle: 'Jurnal latihan & grass heatmap OKLCH',
+    title: 'Practice',
+    subtitle: 'Session timer, activity heatmap, and journal',
   },
   settings: {
-    title: 'Pengaturan',
-    subtitle: 'Tampilan, preferensi gitar, komponen AI & penyimpanan',
+    title: 'Settings',
+    subtitle: 'Appearance, guitar defaults, AI engines, and storage',
   },
 };
+
+export type PaletteId = 'cobalt' | 'sunburst' | 'emerald' | 'violet' | 'crimson';
 
 export function App() {
   const [route, setRoute] = useState<StudioRoute>('library');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [paletteId, setPaletteId] = useState<PaletteId>('cobalt');
   const [leftHanded, setLeftHanded] = useState(false);
   const [tuningId, setTuningId] = useState('standard');
   const [chordEngine, setChordEngine] = useState<ChordEngineOption>('btc-transformer');
@@ -66,7 +68,6 @@ export function App() {
   const [whisperModel, setWhisperModel] = useState<WhisperModelOption>('small');
   const [alignLanguage, setAlignLanguage] = useState<AlignLanguageOption>('auto');
 
-  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [songs, setSongs] = useState<SongSummary[]>([]);
   const [loadingSongs, setLoadingSongs] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -92,20 +93,26 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
+  useEffect(() => {
+    if (paletteId === 'cobalt') {
+      document.documentElement.removeAttribute('data-palette');
+    } else {
+      document.documentElement.setAttribute('data-palette', paletteId);
+    }
+  }, [paletteId]);
+
   // Initial load from SQLite (or browser fallback)
   useEffect(() => {
     let active = true;
     async function init() {
       try {
-        const [info, initialSongs, savedChords, logs, settings] = await Promise.all([
-          kordoraApi.getAppInfo(),
+        const [initialSongs, savedChords, logs, settings] = await Promise.all([
           kordoraApi.ensureStarterData(),
           kordoraApi.listChordCollections(),
           kordoraApi.listPracticeLogs(),
           kordoraApi.getSettings(),
         ]);
         if (!active) return;
-        setAppInfo(info);
         setSongs(initialSongs);
         setCollections(savedChords);
         setPracticeLogs(logs);
@@ -115,6 +122,12 @@ export function App() {
           try {
             const val = JSON.parse(entry.valueJson);
             if (entry.key === 'theme' && (val === 'light' || val === 'dark')) setTheme(val);
+            if (
+              entry.key === 'paletteId' &&
+              (val === 'cobalt' || val === 'sunburst' || val === 'emerald' || val === 'violet' || val === 'crimson')
+            ) {
+              setPaletteId(val);
+            }
             if (entry.key === 'leftHanded' && typeof val === 'boolean') setLeftHanded(val);
             if (entry.key === 'tuningId' && typeof val === 'string' && TUNING_PRESETS[val]) {
               setTuningId(val);
@@ -197,11 +210,16 @@ export function App() {
     void kordoraApi.saveSetting('theme', next);
   };
 
+  const handleChangePalette = (next: PaletteId) => {
+    setPaletteId(next);
+    void kordoraApi.saveSetting('paletteId', next);
+  };
+
   const handleToggleLeftHanded = () => {
     const next = !leftHanded;
     setLeftHanded(next);
     void kordoraApi.saveSetting('leftHanded', next);
-    showToast(next ? 'Mode Kidal (Left-Handed) aktif' : 'Mode Kanan (Right-Handed) aktif');
+    showToast(next ? 'Left-Handed mode enabled' : 'Right-Handed mode enabled');
   };
 
   const handleChangeTuning = (presetId: string) => {
@@ -362,6 +380,7 @@ export function App() {
   };
 
   const headerMeta = ROUTE_TITLES[route];
+  const showGlobalHeader = !(route === 'studio' && activeSong !== null);
 
   return (
     <div className={styles.shell}>
@@ -375,31 +394,24 @@ export function App() {
           onToggleTheme={handleToggleTheme}
           leftHanded={leftHanded}
           onToggleLeftHanded={handleToggleLeftHanded}
+          activeSongTitle={activeSong?.meta.title ?? null}
         />
       )}
 
       <main className={styles.main}>
-        <header className={styles.header}>
-          <div className={styles.headerLeft}>
-            <h1 className={styles.headerTitle}>{headerMeta.title}</h1>
-            <span className={styles.headerSub}>{headerMeta.subtitle}</span>
-          </div>
+        {showGlobalHeader && (
+          <header className={styles.header}>
+            <div className={styles.headerLeft}>
+              <h1 className={styles.headerTitle}>{headerMeta.title}</h1>
+              <span className={styles.headerSub}>{headerMeta.subtitle}</span>
+            </div>
 
-          <div className={styles.headerRight}>
-            {focusMode && (
-              <button
-                type="button"
-                className={styles.focusRestoreBtn}
-                onClick={() => setFocusMode(false)}
-              >
-                Tampilkan Sidebar
-              </button>
-            )}
-            <span className={styles.pill}>{tuning.labels.join(' ')}</span>
-            {leftHanded && <span className={styles.pill}>Left-Handed</span>}
-            {appInfo && <span className={styles.pill}>v{appInfo.version}</span>}
-          </div>
-        </header>
+            <div className={styles.headerRight}>
+              <span className={styles.pill}>{tuning.labels.join(' ')}</span>
+              {leftHanded && <span className={`${styles.pill} ${styles.pillAccent}`}>Left-Handed</span>}
+            </div>
+          </header>
+        )}
 
         <div className={styles.viewport}>
           {route === 'library' && (
@@ -408,12 +420,12 @@ export function App() {
               loading={loadingSongs}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
+              activeSongId={activeSongId}
               onOpenSong={handleOpenSong}
               onCreateSong={handleCreateSong}
               onImportProjectJson={handleImportProjectJson}
               onYoutubeImported={handleYoutubeImported}
               onDeleteSong={handleDeleteSong}
-              storageMode={appInfo?.storageMode ?? 'local-only'}
             />
           )}
 
@@ -450,6 +462,7 @@ export function App() {
               items={collections}
               leftHanded={leftHanded}
               onDelete={handleDeleteChord}
+              onGoToLab={() => setRoute('lab')}
             />
           )}
 
@@ -461,6 +474,8 @@ export function App() {
             <SettingsView
               theme={theme}
               onToggleTheme={handleToggleTheme}
+              paletteId={paletteId}
+              onChangePalette={handleChangePalette}
               leftHanded={leftHanded}
               onToggleLeftHanded={handleToggleLeftHanded}
               tuningId={tuningId}
@@ -490,7 +505,11 @@ export function App() {
       </main>
 
       {toast && (
-        <div className={styles.toast} role="status" aria-live="polite">
+        <div
+          className={`${styles.toast} ${route === 'studio' ? styles.toastStudio : ''}`}
+          role="status"
+          aria-live="polite"
+        >
           {toast}
         </div>
       )}

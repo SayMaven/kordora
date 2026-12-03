@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { TUNING_PRESETS } from '../domain/constants';
+import type { PaletteId } from '../App';
 import {
   kordoraApi,
   type MediaToolStatus,
@@ -30,6 +31,8 @@ type SettingsTab = 'general' | 'models' | 'storage';
 interface SettingsViewProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  paletteId?: PaletteId;
+  onChangePalette?: (palette: PaletteId) => void;
   leftHanded: boolean;
   onToggleLeftHanded: () => void;
   tuningId: string;
@@ -136,34 +139,47 @@ function ThemedSelect<T extends string>({
   );
 }
 
+const PALETTE_PRESETS: readonly {
+  id: PaletteId;
+  label: string;
+  accentPreview: string;
+  rootPreview: string;
+}[] = [
+  { id: 'cobalt', label: 'Cobalt Studio', accentPreview: 'oklch(0.55 0.19 258)', rootPreview: 'oklch(0.60 0.17 32)' },
+  { id: 'sunburst', label: 'Vintage Sunburst', accentPreview: 'oklch(0.62 0.16 54)', rootPreview: 'oklch(0.56 0.17 255)' },
+  { id: 'emerald', label: 'Acoustic Sage', accentPreview: 'oklch(0.55 0.15 158)', rootPreview: 'oklch(0.60 0.17 32)' },
+  { id: 'violet', label: 'Stage Violet', accentPreview: 'oklch(0.56 0.19 292)', rootPreview: 'oklch(0.64 0.17 38)' },
+  { id: 'crimson', label: 'Rosewood', accentPreview: 'oklch(0.56 0.19 18)', rootPreview: 'oklch(0.56 0.16 245)' },
+];
+
 const CHORD_ENGINE_OPTIONS: readonly SelectOption<ChordEngineOption>[] = [
   {
     value: 'btc-transformer',
-    label: 'Analisis AI Presisi — BTC Transformer',
-    subtitle: 'Urutan otomatis: BTC Transformer → CREMA ONNX → DSP Chroma.',
+    label: 'High Accuracy — BTC Transformer',
+    subtitle: 'Cascade order: BTC Transformer → CREMA ONNX → DSP Chroma.',
   },
   {
     value: 'crema-onnx',
-    label: 'Mode Ringan Universal — CREMA ONNX',
-    subtitle: 'Cepat di CPU tanpa PyTorch (fallback ke DSP Chroma).',
+    label: 'Fast & Universal — CREMA ONNX',
+    subtitle: 'Lightweight CPU inference without PyTorch (falls back to DSP Chroma).',
   },
   {
     value: 'dsp-fallback',
-    label: 'Mode Cepat Offline — DSP Chroma',
-    subtitle: 'DSP Chroma + Beat-Synced · Ringan & instan tanpa mengunduh model AI.',
+    label: 'Instant Offline — DSP Chroma',
+    subtitle: 'Beat-synced harmonic chroma · Zero downloads required.',
   },
 ];
 
 const BTC_VOCA_OPTIONS: readonly SelectOption<BtcVocaOption>[] = [
   {
     value: 'large',
-    label: '170 Chord Lengkap (btc_model_large_voca)',
-    subtitle: 'Mencakup major, minor, 7, maj7, m7, dim, aug, sus2, sus4, 6, m6.',
+    label: '170 Full Chords (btc_model_large_voca)',
+    subtitle: 'Includes major, minor, 7, maj7, m7, dim, aug, sus2, sus4, 6, m6.',
   },
   {
     value: 'small',
-    label: '25 Chord Dasar — Major & Minor (btc_model)',
-    subtitle: 'Sederhana untuk gitar pemula: hanya chord major & minor dasar tanpa 7th/dim.',
+    label: '25 Basic Chords — Major & Minor (btc_model)',
+    subtitle: 'Beginner friendly: simplified major & minor triads without extensions.',
   },
 ];
 
@@ -175,47 +191,47 @@ const WHISPER_MODEL_OPTIONS: {
 }[] = [
   {
     value: 'tiny',
-    label: 'Cepat — Whisper tiny (~39M)',
+    label: 'Fast — Whisper tiny (~39M)',
     size: '~75 MB',
-    subtitle: 'stable-ts (tiny) · Paling ringan & cepat untuk vokal bersih tanpa musik ramai.',
+    subtitle: 'Lightest & fastest alignment for clean solo vocals.',
   },
   {
     value: 'base',
-    label: 'Ringan — Whisper base (~74M)',
+    label: 'Light — Whisper base (~74M)',
     size: '~140 MB',
-    subtitle: 'stable-ts (base) · Cepat dan cukup akurat untuk rekaman akustik sederhana.',
+    subtitle: 'Quick and accurate for acoustic recordings.',
   },
   {
     value: 'small',
-    label: 'Seimbang — Whisper small (~244M) · Rekomendasi',
+    label: 'Balanced — Whisper small (~244M) · Recommended',
     size: '~460 MB',
-    subtitle: 'stable-ts (small) · Terbaik untuk lagu Indonesia, Jepang, maupun Inggris.',
+    subtitle: 'Best balance for Indonesian, Japanese, and English tracks.',
   },
   {
     value: 'medium',
-    label: 'Akurasi Tinggi — Whisper medium (~769M)',
+    label: 'High Accuracy — Whisper medium (~769M)',
     size: '~1.5 GB',
-    subtitle: 'stable-ts (medium) · Lebih peka pada vokal cepat/ber-efek, butuh VRAM lebih.',
+    subtitle: 'Better on fast vocals and dense mixes; requires more RAM/VRAM.',
   },
   {
     value: 'large-v3',
-    label: 'Maksimal — Whisper large-v3 (~1.55B)',
+    label: 'Maximum — Whisper large-v3 (~1.55B)',
     size: '~3.0 GB',
-    subtitle: 'stable-ts (large-v3) · Ketelitian tertinggi untuk lagu sulit, ukuran unduhan besar.',
+    subtitle: 'Highest transcription precision for difficult audio; large download.',
   },
   {
     value: 'turbo',
-    label: 'Cepat Akurat — Whisper turbo (~809M)',
+    label: 'Fast High — Whisper turbo (~809M)',
     size: '~1.6 GB',
-    subtitle: 'stable-ts (large-v3-turbo) · Mendekati akurasi maksimal dengan proses lebih cepat.',
+    subtitle: 'Near large-v3 precision with significantly faster processing.',
   },
 ];
 
 const LANGUAGE_OPTIONS: readonly SelectOption<AlignLanguageOption>[] = [
-  { value: 'auto', label: 'Deteksi Otomatis', subtitle: 'Otomatis mengenali lirik Latin & Jepang' },
-  { value: 'id', label: 'Bahasa Indonesia', subtitle: 'Optimalkan untuk lagu berbahasa Indonesia' },
-  { value: 'ja', label: 'Bahasa Jepang', subtitle: 'Optimalkan untuk Kanji / Hiragana / Katakana' },
-  { value: 'en', label: 'Bahasa Inggris', subtitle: 'Optimalkan untuk lagu berbahasa Inggris' },
+  { value: 'auto', label: 'Auto-Detect', subtitle: 'Automatically detects Latin & Japanese lyrics' },
+  { value: 'id', label: 'Indonesian', subtitle: 'Optimized for Indonesian vocals' },
+  { value: 'ja', label: 'Japanese', subtitle: 'Optimized for Kanji / Hiragana / Katakana' },
+  { value: 'en', label: 'English', subtitle: 'Optimized for English vocals' },
 ];
 
 function formatBytes(bytes: number): string {
@@ -229,6 +245,8 @@ function formatBytes(bytes: number): string {
 export function SettingsView({
   theme,
   onToggleTheme,
+  paletteId = 'cobalt',
+  onChangePalette,
   leftHanded,
   onToggleLeftHanded,
   tuningId,
@@ -296,12 +314,12 @@ export function SettingsView({
 
   const handleDownloadModel = async (modelKey: string, label: string) => {
     setBusyKey(`dl:${modelKey}`);
-    setDownloadProgress({ percent: 5, message: `Menyiapkan unduhan ${label}...` });
+    setDownloadProgress({ percent: 5, message: `Preparing ${label} download...` });
     setErrorMsg(null);
     try {
       const updated = await kordoraApi.downloadAiModel(modelKey);
       setCacheInfo(updated);
-      onNotify(`${label} berhasil diunduh dan siap digunakan.`);
+      onNotify(`${label} downloaded and ready to use.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -316,7 +334,7 @@ export function SettingsView({
     try {
       const updated = await kordoraApi.deleteAiModel(modelKey);
       setCacheInfo(updated);
-      onNotify(`${label} dihapus dari cache lokal.`);
+      onNotify(`${label} removed from local cache.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -326,12 +344,12 @@ export function SettingsView({
 
   const handleDownloadYtDlp = async () => {
     setBusyKey('dl:yt-dlp');
-    setDownloadProgress({ percent: 35, message: 'Mengunduh yt-dlp resmi (~15 MB)...' });
+    setDownloadProgress({ percent: 35, message: 'Downloading official yt-dlp (~15 MB)...' });
     setErrorMsg(null);
     try {
       const updatedTools = await kordoraApi.downloadYtDlp();
       setMediaTools(updatedTools);
-      onNotify(`yt-dlp ${updatedTools.ytDlpVersion} berhasil diunduh dan siap dipakai.`);
+      onNotify(`yt-dlp ${updatedTools.ytDlpVersion} installed and ready.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -349,7 +367,7 @@ export function SettingsView({
       const updated = await kordoraApi.migrateModelCache(dest);
       setCacheInfo(updated);
       setCachePathInput(updated.modelCacheDir);
-      onNotify(`Lokasi folder model dipindahkan ke ${updated.modelCacheDir}`);
+      onNotify(`AI model folder moved to ${updated.modelCacheDir}`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -367,7 +385,7 @@ export function SettingsView({
       setCacheInfo(updated);
       setMediaPathInput(updated.mediaCacheDir);
       if (onMediaMigrated) await onMediaMigrated();
-      onNotify(`Lokasi folder lagu & stem dipindahkan ke ${updated.mediaCacheDir}`);
+      onNotify(`Song audio & stem cache moved to ${updated.mediaCacheDir}`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -381,7 +399,7 @@ export function SettingsView({
     try {
       const updated = await kordoraApi.clearCacheData(target);
       setCacheInfo(updated);
-      onNotify(`${label} berhasil dibersihkan.`);
+      onNotify(`${label} cleared.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -392,7 +410,7 @@ export function SettingsView({
   const tuningOptions: SelectOption<string>[] = Object.values(TUNING_PRESETS).map((preset) => ({
     value: preset.id,
     label: preset.name,
-    subtitle: `Senar terbuka: ${preset.labels.join(' · ')}`,
+    subtitle: `Open strings: ${preset.labels.join(' · ')}`,
   }));
 
   const downloadedWhisperSet = new Set(cacheInfo?.downloadedWhisperModels ?? []);
@@ -404,7 +422,7 @@ export function SettingsView({
     (m) => ({
       value: m.value,
       label: m.label,
-      badge: downloadedWhisperSet.has(m.value) ? 'Terpasang' : m.size,
+      badge: downloadedWhisperSet.has(m.value) ? 'Installed' : m.size,
       subtitle: m.subtitle,
     }),
   );
@@ -413,14 +431,14 @@ export function SettingsView({
     <div className={styles.page}>
       <div className={styles.layout}>
         {/* Left Navigation */}
-        <nav className={styles.nav} aria-label="Kategori Pengaturan">
+        <nav className={styles.nav} aria-label="Settings Categories">
           <button
             type="button"
             className={`${styles.navItem} ${tab === 'general' ? styles.navItemActive : ''}`}
             onClick={() => setTab('general')}
           >
             <Sliders size={16} />
-            Umum &amp; Gitar
+            Appearance &amp; Guitar
           </button>
           <button
             type="button"
@@ -428,7 +446,7 @@ export function SettingsView({
             onClick={() => setTab('models')}
           >
             <Cpu size={16} />
-            Mesin AI &amp; Model
+            AI Engines &amp; Tools
           </button>
           <button
             type="button"
@@ -436,7 +454,7 @@ export function SettingsView({
             onClick={() => setTab('storage')}
           >
             <HardDrive size={16} />
-            Penyimpanan &amp; Cache
+            Storage &amp; Cache
           </button>
         </nav>
 
@@ -463,9 +481,9 @@ export function SettingsView({
             <section className={styles.section}>
               <div className={styles.sectionHeader}>
                 <div>
-                  <h2 className={styles.sectionTitle}>Tampilan &amp; Preferensi Gitar</h2>
+                  <h2 className={styles.sectionTitle}>Appearance &amp; Guitar Defaults</h2>
                   <p className={styles.sectionDesc}>
-                    Atur tema aplikasi, posisi tangan pada diagram chord, dan tuning gitar standar.
+                    Customize theme mode, curated OKLCH accent palette, handedness, and default tuning.
                   </p>
                 </div>
               </div>
@@ -473,19 +491,19 @@ export function SettingsView({
               <div className={styles.rowList}>
                 <div className={styles.settingRow}>
                   <div className={styles.settingInfo}>
-                    <span className={styles.settingLabel}>Tema Aplikasi</span>
+                    <span className={styles.settingLabel}>Theme Mode</span>
                     <span className={styles.settingHint}>
-                      Pilih tampilan terang untuk ruangan cerah atau gelap untuk ruang latihan redup.
+                      Warm Studio Paper for bright rooms or Midnight Amp for low-light practice.
                     </span>
                   </div>
-                  <div className={styles.segmented} role="group" aria-label="Tema Aplikasi">
+                  <div className={styles.segmented} role="group" aria-label="Theme Mode">
                     <button
                       type="button"
                       className={`${styles.segBtn} ${theme === 'light' ? styles.segBtnActive : ''}`}
                       onClick={() => theme !== 'light' && onToggleTheme()}
                     >
                       <Sun size={14} />
-                      Terang
+                      Light
                     </button>
                     <button
                       type="button"
@@ -493,16 +511,54 @@ export function SettingsView({
                       onClick={() => theme !== 'dark' && onToggleTheme()}
                     >
                       <Moon size={14} />
-                      Gelap
+                      Dark
                     </button>
                   </div>
                 </div>
 
+                {onChangePalette && (
+                  <div className={styles.settingRowStack}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Studio Accent Palette</span>
+                      <span className={styles.settingHint}>
+                        Curated perceptual OKLCH accents calibrated for readable text and clear fretboard root markers.
+                      </span>
+                    </div>
+                    <div className={styles.paletteGrid} role="radiogroup" aria-label="Studio Accent Palette">
+                      {PALETTE_PRESETS.map((p) => {
+                        const active = paletteId === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            className={`${styles.paletteCard} ${active ? styles.paletteCardActive : ''}`}
+                            onClick={() => onChangePalette(p.id)}
+                          >
+                            <span className={styles.paletteDots} aria-hidden="true">
+                              <span
+                                className={styles.paletteDot}
+                                style={{ background: p.accentPreview }}
+                              />
+                              <span
+                                className={styles.paletteDot}
+                                style={{ background: p.rootPreview }}
+                              />
+                            </span>
+                            <span>{p.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className={styles.settingRow}>
                   <div className={styles.settingInfo}>
-                    <span className={styles.settingLabel}>Mode Pemain Kidal</span>
+                    <span className={styles.settingLabel}>Left-Handed Diagrams</span>
                     <span className={styles.settingHint}>
-                      Cerminkan diagram chord dan fretboard gitar untuk pegangan tangan kiri.
+                      Mirror chord diagrams and interactive fretboards for left-handed players.
                     </span>
                   </div>
                   <button
@@ -511,7 +567,7 @@ export function SettingsView({
                     aria-checked={leftHanded}
                     className={`${styles.switch} ${leftHanded ? styles.switchOn : ''}`}
                     onClick={onToggleLeftHanded}
-                    title="Aktifkan atau matikan mode kidal"
+                    title="Toggle left-handed mode"
                   >
                     <span className={styles.switchThumb} />
                   </button>
@@ -519,9 +575,9 @@ export function SettingsView({
 
                 <div className={styles.settingRow}>
                   <div className={styles.settingInfo}>
-                    <span className={styles.settingLabel}>Tuning Gitar Default</span>
+                    <span className={styles.settingLabel}>Default Guitar Tuning</span>
                     <span className={styles.settingHint}>
-                      Nada senar dasar yang dipakai saat membuka Studio atau Chord Lab.
+                      Initial string tuning applied in Song Studio and Chord Lab.
                     </span>
                   </div>
                   <div className={styles.controlBox}>
@@ -542,9 +598,9 @@ export function SettingsView({
               <section className={styles.section}>
                 <div className={styles.sectionHeader}>
                   <div>
-                    <h2 className={styles.sectionTitle}>Pengaturan Pembacaan Chord &amp; Lirik</h2>
+                    <h2 className={styles.sectionTitle}>Chord &amp; Lyrics Analysis Preferences</h2>
                     <p className={styles.sectionDesc}>
-                      Pilih keseimbangan antara kecepatan dan ketelitian saat lagu dianalisis.
+                      Balance recognition precision and CPU speed during audio transcription.
                     </p>
                   </div>
                 </div>
@@ -552,11 +608,9 @@ export function SettingsView({
                 <div className={styles.rowList}>
                   <div className={styles.settingRow}>
                     <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>
-                        Engine Deteksi Chord
-                      </span>
+                      <span className={styles.settingLabel}>Chord Recognition Engine</span>
                       <span className={styles.settingHint}>
-                        Urutan otomatis: BTC Transformer → CREMA ONNX → DSP Chroma.
+                        Automatic fallback chain: BTC Transformer → CREMA ONNX → DSP Chroma.
                       </span>
                     </div>
                     <div className={styles.controlBox}>
@@ -572,9 +626,9 @@ export function SettingsView({
                   {chordEngine === 'btc-transformer' && (
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
-                        <span className={styles.settingLabel}>Sub-Model BTC Transformer</span>
+                        <span className={styles.settingLabel}>BTC Vocabulary Mode</span>
                         <span className={styles.settingHint}>
-                          Pilih antara kosakata 170 chord lengkap atau 25 chord dasar (major/minor).
+                          Choose between 170 extended chords or 25 basic major/minor triads.
                         </span>
                       </div>
                       <div className={styles.controlBox}>
@@ -591,10 +645,10 @@ export function SettingsView({
                   <div className={styles.settingRow}>
                     <div className={styles.settingInfo}>
                       <span className={styles.settingLabel}>
-                        Pemisah Instrumen &amp; Vokal (Demucs htdemucs)
+                        Default Stem Separation (Demucs)
                       </span>
                       <span className={styles.settingHint}>
-                        Memisahkan stem drum, bass, dan vokal sebelum membaca chord (lebih akurat, proses lebih lama).
+                        Isolates vocals, drums, and bass before chord detection (higher accuracy, slower on CPU).
                       </span>
                     </div>
                     <button
@@ -603,7 +657,7 @@ export function SettingsView({
                       aria-checked={defaultUseDemucs}
                       className={`${styles.switch} ${defaultUseDemucs ? styles.switchOn : ''}`}
                       onClick={onToggleDefaultDemucs}
-                      title="Aktifkan pemisahan instrumen Demucs default"
+                      title="Toggle default Demucs stem separation"
                     >
                       <span className={styles.switchThumb} />
                     </button>
@@ -612,10 +666,10 @@ export function SettingsView({
                   <div className={styles.settingRow}>
                     <div className={styles.settingInfo}>
                       <span className={styles.settingLabel}>
-                        Model Sinkronisasi Lirik (stable-ts / Whisper)
+                        Lyrics Alignment Model (Whisper)
                       </span>
                       <span className={styles.settingHint}>
-                        Dipakai saat kamu menekan Auto-Sync AI pada lirik tanpa timestamp.
+                        Used when running AI Auto-Sync on plain lyrics without timestamps.
                       </span>
                     </div>
                     <div className={styles.controlBox}>
@@ -630,9 +684,9 @@ export function SettingsView({
 
                   <div className={styles.settingRow}>
                     <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Bahasa Utama Lirik</span>
+                      <span className={styles.settingLabel}>Primary Lyrics Language</span>
                       <span className={styles.settingHint}>
-                        Deteksi otomatis sudah mendukung lirik berbahasa Indonesia, Inggris, dan Jepang.
+                        Auto-detect supports Latin (Indonesian/English) and Japanese scripts.
                       </span>
                     </div>
                     <div className={styles.controlBox}>
@@ -650,9 +704,9 @@ export function SettingsView({
               <section className={styles.section}>
                 <div className={styles.sectionHeader}>
                   <div>
-                    <h2 className={styles.sectionTitle}>Unduh &amp; Kelola Komponen AI</h2>
+                    <h2 className={styles.sectionTitle}>Download &amp; Manage Components</h2>
                     <p className={styles.sectionDesc}>
-                      Unduh model sekali saja agar fitur analisis chord dan sinkronisasi lirik siap dipakai offline.
+                      Optional AI models &amp; media tools downloaded once for offline studio use.
                     </p>
                   </div>
                   <button
@@ -662,14 +716,65 @@ export function SettingsView({
                     onClick={() => void loadCacheInfo()}
                   >
                     <RefreshCw size={13} />
-                    Cek Status
+                    Refresh Status
                   </button>
                 </div>
+
+                {cacheInfo && (
+                  <div className={styles.readinessGrid} aria-label="Setup readiness overview">
+                    <div className={styles.readinessItem}>
+                      <span>Chord AI / Offline</span>
+                      <span
+                        className={`${styles.badge} ${
+                          cacheInfo.btcInstalled || cacheInfo.cremaInstalled
+                            ? styles.badgeSuccess
+                            : styles.badgeWarn
+                        }`}
+                      >
+                        {cacheInfo.btcInstalled
+                          ? 'BTC Ready'
+                          : cacheInfo.cremaInstalled
+                            ? 'ONNX Ready'
+                            : 'DSP Fallback'}
+                      </span>
+                    </div>
+                    <div className={styles.readinessItem}>
+                      <span>Lyrics Auto-Sync</span>
+                      <span
+                        className={`${styles.badge} ${
+                          selectedWhisperInstalled ? styles.badgeSuccess : styles.badgeWarn
+                        }`}
+                      >
+                        {selectedWhisperInstalled ? `${whisperModel} Ready` : 'Not Downloaded'}
+                      </span>
+                    </div>
+                    <div className={styles.readinessItem}>
+                      <span>YouTube Import</span>
+                      <span
+                        className={`${styles.badge} ${
+                          mediaTools?.ytDlp ? styles.badgeSuccess : styles.badgeWarn
+                        }`}
+                      >
+                        {mediaTools?.ytDlp ? 'Ready' : 'Optional'}
+                      </span>
+                    </div>
+                    <div className={styles.readinessItem}>
+                      <span>Audio Decoder (FFmpeg)</span>
+                      <span
+                        className={`${styles.badge} ${
+                          mediaTools?.ffmpeg ? styles.badgeSuccess : styles.badgeWarn
+                        }`}
+                      >
+                        {mediaTools?.ffmpeg ? 'Installed' : 'Missing'}
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 {!cacheInfo ? (
                   <div className={styles.settingRowStack}>
                     <div className={styles.notice}>
-                      Status unduhan model hanya tersedia saat menjalankan aplikasi desktop Kordora.
+                      Component downloads and local tool status are only available in the desktop app.
                     </div>
                   </div>
                 ) : (
@@ -682,16 +787,16 @@ export function SettingsView({
                           {cacheInfo.btcInstalled ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                               <CheckCircle2 size={11} />
-                              Terpasang
+                              Installed
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Belum Diunduh · ~105 MB
+                              Not Downloaded · ~105 MB
                             </span>
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Model deteksi chord utama (Bi-Directional Transformer) untuk membaca progresi chord dari audio.
+                          Primary Bi-Directional Transformer model for accurate chord transcription.
                         </span>
                       </div>
                       <div className={styles.btnRow}>
@@ -703,17 +808,17 @@ export function SettingsView({
                             onClick={() => void handleDownloadModel('btc', 'BTC Transformer')}
                           >
                             <Download size={14} />
-                            {busyKey === 'dl:btc' ? 'Mengunduh...' : 'Unduh'}
+                            {busyKey === 'dl:btc' ? 'Downloading...' : 'Download'}
                           </button>
                         ) : (
                           <button
                             type="button"
                             className={`${styles.btn} ${styles.btnSm}`}
                             disabled={busyKey !== null}
-                            onClick={() => void handleDeleteModel('btc', 'Model BTC Transformer')}
+                            onClick={() => void handleDeleteModel('btc', 'BTC Transformer')}
                           >
                             <Trash2 size={13} />
-                            Hapus
+                            Remove
                           </button>
                         )}
                       </div>
@@ -727,16 +832,16 @@ export function SettingsView({
                           {cacheInfo.cremaInstalled ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                               <CheckCircle2 size={11} />
-                              Terpasang
+                              Installed
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Belum Diunduh · ~35 MB
+                              Not Downloaded · ~35 MB
                             </span>
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Model deteksi chord ringan berbasis ONNX Runtime (cepat di CPU, otomatis jadi cadangan jika BTC tidak tersedia).
+                          Lightweight ONNX Runtime chord recognizer (fast on CPU; automatic backup if BTC is missing).
                         </span>
                       </div>
                       <div className={styles.btnRow}>
@@ -748,17 +853,17 @@ export function SettingsView({
                             onClick={() => void handleDownloadModel('crema', 'CREMA ONNX')}
                           >
                             <Download size={14} />
-                            {busyKey === 'dl:crema' ? 'Mengunduh...' : 'Unduh'}
+                            {busyKey === 'dl:crema' ? 'Downloading...' : 'Download'}
                           </button>
                         ) : (
                           <button
                             type="button"
                             className={`${styles.btn} ${styles.btnSm}`}
                             disabled={busyKey !== null}
-                            onClick={() => void handleDeleteModel('crema', 'Model CREMA ONNX')}
+                            onClick={() => void handleDeleteModel('crema', 'CREMA ONNX')}
                           >
                             <Trash2 size={13} />
-                            Hapus
+                            Remove
                           </button>
                         )}
                       </div>
@@ -768,20 +873,20 @@ export function SettingsView({
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          Demucs (htdemucs) — Pemisah Stem Audio
+                          Demucs (htdemucs) — Stem Separator
                           {cacheInfo.demucsInstalled ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                               <CheckCircle2 size={11} />
-                              Terpasang
+                              Installed
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Belum Diunduh · ~85 MB
+                              Not Downloaded · ~85 MB
                             </span>
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Opsional. Memisahkan drum, bass, instrumen, dan vokal untuk analisis chord &amp; lirik lebih jernih.
+                          Optional. Powers Vocals Off mode and cleaner stem-separated chord detection.
                         </span>
                       </div>
                       <div className={styles.btnRow}>
@@ -793,40 +898,40 @@ export function SettingsView({
                             onClick={() => void handleDownloadModel('demucs', 'Demucs (htdemucs)')}
                           >
                             <Download size={14} />
-                            {busyKey === 'dl:demucs' ? 'Mengunduh...' : 'Unduh'}
+                            {busyKey === 'dl:demucs' ? 'Downloading...' : 'Download'}
                           </button>
                         ) : (
                           <button
                             type="button"
                             className={`${styles.btn} ${styles.btnSm}`}
                             disabled={busyKey !== null}
-                            onClick={() => void handleDeleteModel('demucs', 'Model Demucs (htdemucs)')}
+                            onClick={() => void handleDeleteModel('demucs', 'Demucs (htdemucs)')}
                           >
                             <Trash2 size={13} />
-                            Hapus
+                            Remove
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {/* 3. Selected Whisper Model */}
+                    {/* 4. Selected Whisper Model */}
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          stable-ts / Whisper ({whisperModel})
+                          Whisper ({whisperModel}) — Lyrics Sync
                           {selectedWhisperInstalled ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                               <CheckCircle2 size={11} />
-                              Terpasang
+                              Installed
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Belum Diunduh · {selectedWhisperMeta.size}
+                              Not Downloaded · {selectedWhisperMeta.size}
                             </span>
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Model penyelarasan otomatis (Forced Alignment) untuk mengubah plain lyrics menjadi lirik bertimestamp.
+                          Forced alignment model used to generate synchronized timestamps for plain lyrics.
                         </span>
                       </div>
                       <div className={styles.btnRow}>
@@ -838,12 +943,12 @@ export function SettingsView({
                             onClick={() =>
                               void handleDownloadModel(
                                 `whisper:${whisperModel}`,
-                                `Model Lirik (${whisperModel})`,
+                                `Whisper (${whisperModel})`,
                               )
                             }
                           >
                             <Download size={14} />
-                            {busyKey === `dl:whisper:${whisperModel}` ? 'Mengunduh...' : 'Unduh'}
+                            {busyKey === `dl:whisper:${whisperModel}` ? 'Downloading...' : 'Download'}
                           </button>
                         ) : (
                           <button
@@ -853,12 +958,12 @@ export function SettingsView({
                             onClick={() =>
                               void handleDeleteModel(
                                 `whisper:${whisperModel}`,
-                                `Model Lirik (${whisperModel})`,
+                                `Whisper (${whisperModel})`,
                               )
                             }
                           >
                             <Trash2 size={13} />
-                            Hapus
+                            Remove
                           </button>
                         )}
                       </div>
@@ -866,7 +971,7 @@ export function SettingsView({
 
                     {cacheInfo.downloadedWhisperModels.filter((m) => m !== whisperModel).length > 0 && (
                       <div className={styles.settingRowStack}>
-                        <span className={styles.settingLabel}>Model Lirik Lain yang Tersimpan</span>
+                        <span className={styles.settingLabel}>Other Downloaded Lyrics Models</span>
                         <div className={styles.btnRow}>
                           {cacheInfo.downloadedWhisperModels
                             .filter((m) => m !== whisperModel)
@@ -876,11 +981,11 @@ export function SettingsView({
                                 type="button"
                                 className={`${styles.btn} ${styles.btnSm}`}
                                 disabled={busyKey !== null}
-                                onClick={() => void handleDeleteModel(`whisper:${m}`, `Model Lirik (${m})`)}
-                                title={`Hapus model ${m}`}
+                                onClick={() => void handleDeleteModel(`whisper:${m}`, `Whisper (${m})`)}
+                                title={`Remove model ${m}`}
                               >
                                 <Trash2 size={12} />
-                                Hapus {m}
+                                Remove {m}
                               </button>
                             ))}
                         </div>
@@ -891,21 +996,21 @@ export function SettingsView({
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          yt-dlp (Unduh Audio YouTube)
+                          yt-dlp (YouTube Audio Downloader)
                           {mediaTools?.ytDlp ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                               <CheckCircle2 size={11} />
-                              Terpasang · {mediaTools.ytDlpVersion}
-                              {mediaTools.ytDlpSource === 'app' ? ' (Lokal App)' : ' (PATH)'}
+                              Installed · {mediaTools.ytDlpVersion}
+                              {mediaTools.ytDlpSource === 'app' ? ' (App Bin)' : ' (PATH)'}
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Belum Diunduh · ~15 MB
+                              Not Downloaded · ~15 MB
                             </span>
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Alat unduhan audio YouTube. Diunduh ke folder bin aplikasi agar installer Kordora tetap ringan.
+                          Downloads YouTube audio streams directly into Kordora&apos;s bin folder to keep the installer small.
                         </span>
                       </div>
                       <div className={styles.btnRow}>
@@ -917,10 +1022,10 @@ export function SettingsView({
                         >
                           <Download size={14} />
                           {busyKey === 'dl:yt-dlp'
-                            ? 'Mengunduh...'
+                            ? 'Downloading...'
                             : mediaTools?.ytDlp
-                              ? 'Perbarui yt-dlp'
-                              : 'Unduh yt-dlp'}
+                              ? 'Update yt-dlp'
+                              : 'Download yt-dlp'}
                         </button>
                       </div>
                     </div>
@@ -928,20 +1033,20 @@ export function SettingsView({
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          FFmpeg (Dekoder &amp; Konverter Audio)
+                          FFmpeg (Audio Decoder &amp; Cover Art)
                           {mediaTools?.ffmpeg ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                               <CheckCircle2 size={11} />
-                              Terpasang
+                              Installed
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Belum Ditemukan
+                              Not Found
                             </span>
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Wajib untuk membaca file MP3/FLAC/M4A/Opus. Letakkan di PATH sistem atau di {cacheInfo.appDataDir}\bin\ffmpeg.exe.
+                          Required for MP3/FLAC/M4A/Opus decoding and cover extraction. Place in system PATH or {cacheInfo.appDataDir}\bin\ffmpeg.exe.
                         </span>
                       </div>
                       <button
@@ -950,7 +1055,7 @@ export function SettingsView({
                         onClick={() => void kordoraApi.openFolderPath(`${cacheInfo.appDataDir}\\bin`)}
                       >
                         <FolderOpen size={13} />
-                        Buka Folder bin
+                        Open bin Folder
                       </button>
                     </div>
                   </div>
@@ -963,9 +1068,9 @@ export function SettingsView({
             <section className={styles.section}>
               <div className={styles.sectionHeader}>
                 <div>
-                  <h2 className={styles.sectionTitle}>Penyimpanan &amp; Pembersihan Cache</h2>
+                  <h2 className={styles.sectionTitle}>Storage &amp; Cache Management</h2>
                   <p className={styles.sectionDesc}>
-                    Pindahkan folder unduhan model AI ke drive yang lebih lega atau bersihkan file sementara.
+                    Move your song media or AI model cache to another drive, or clean temporary files.
                   </p>
                 </div>
                 <button
@@ -975,14 +1080,14 @@ export function SettingsView({
                   disabled={loadingCache || busyKey !== null}
                 >
                   <RefreshCw size={13} />
-                  {loadingCache ? 'Memuat...' : 'Perbarui'}
+                  {loadingCache ? 'Loading...' : 'Refresh'}
                 </button>
               </div>
 
               {!cacheInfo ? (
                 <div className={styles.settingRowStack}>
                   <div className={styles.notice}>
-                    Manajemen folder penyimpanan hanya tersedia pada aplikasi desktop Kordora.
+                    Storage management is only available in the desktop app.
                   </div>
                 </div>
               ) : (
@@ -990,7 +1095,7 @@ export function SettingsView({
                   <div className={styles.settingRowStack}>
                     <div className={styles.storageGrid}>
                       <div className={styles.storageCard}>
-                        <span className={styles.storageLabel}>Model AI Terpasang</span>
+                        <span className={styles.storageLabel}>AI Models</span>
                         <span className={styles.storageValue}>
                           {formatBytes(cacheInfo.modelCacheBytes)}
                         </span>
@@ -999,30 +1104,30 @@ export function SettingsView({
                         </span>
                       </div>
                       <div className={styles.storageCard}>
-                        <span className={styles.storageLabel}>Cache Pemisahan Audio</span>
+                        <span className={styles.storageLabel}>Separated Audio Stems</span>
                         <span className={styles.storageValue}>{formatBytes(cacheInfo.stemsBytes)}</span>
-                        <span className={styles.storageSub}>Aman dihapus kapan saja</span>
+                        <span className={styles.storageSub}>Safe to clear anytime</span>
                       </div>
                       <div className={styles.storageCard}>
-                        <span className={styles.storageLabel}>File Sementara</span>
+                        <span className={styles.storageLabel}>Temporary Files</span>
                         <span className={styles.storageValue}>{formatBytes(cacheInfo.tmpBytes)}</span>
-                        <span className={styles.storageSub}>File kerja sementara</span>
+                        <span className={styles.storageSub}>Transient scratch files</span>
                       </div>
                       <div className={styles.storageCard}>
-                        <span className={styles.storageLabel}>Lagu &amp; Proyek Kamu</span>
+                        <span className={styles.storageLabel}>Songs &amp; Library Data</span>
                         <span className={styles.storageValue}>
                           {formatBytes(cacheInfo.mediaBytes - cacheInfo.stemsBytes + cacheInfo.dbBytes)}
                         </span>
-                        <span className={styles.storageSub}>Audio lagu &amp; catatan chord kamu</span>
+                        <span className={styles.storageSub}>Audio files, covers &amp; chords</span>
                       </div>
                     </div>
                   </div>
 
                   <div className={styles.settingRowStack}>
                     <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Lokasi Penyimpanan Lagu, Audio &amp; Stem</span>
+                      <span className={styles.settingLabel}>Media &amp; Stem Folder Location</span>
                       <span className={styles.settingHint}>
-                        Memindahkan seluruh audio lagu dan cache stem Demucs (termasuk trek Tanpa Vokal) ke drive pilihanmu dan memperbarui database otomatis.
+                        Moves imported audio, cover thumbnails, and instrumental stems to a custom drive and updates database paths automatically.
                       </span>
                     </div>
                     <div className={styles.btnRow}>
@@ -1040,7 +1145,7 @@ export function SettingsView({
                         disabled={busyKey !== null || !mediaPathInput.trim()}
                         onClick={() => void handleMigrateMedia()}
                       >
-                        {busyKey === 'migrate-media' ? 'Memindahkan...' : 'Pindah & Simpan'}
+                        {busyKey === 'migrate-media' ? 'Moving...' : 'Move & Save'}
                       </button>
                       <button
                         type="button"
@@ -1048,11 +1153,11 @@ export function SettingsView({
                         onClick={() => void kordoraApi.openFolderPath(cacheInfo.mediaCacheDir)}
                       >
                         <FolderOpen size={14} />
-                        Buka Folder
+                        Open Folder
                       </button>
                     </div>
                     <div className={styles.btnRow}>
-                      <span className={styles.settingHint}>Pilihan cepat:</span>
+                      <span className={styles.settingHint}>Quick presets:</span>
                       <button
                         type="button"
                         className={`${styles.btn} ${styles.btnSm}`}
@@ -1075,16 +1180,16 @@ export function SettingsView({
                         disabled={busyKey !== null}
                         onClick={() => void handleMigrateMedia(`${cacheInfo.appDataDir}\\media`)}
                       >
-                        Bawaan AppData
+                        Default AppData
                       </button>
                     </div>
                   </div>
 
                   <div className={styles.settingRowStack}>
                     <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Lokasi Penyimpanan Model AI</span>
+                      <span className={styles.settingLabel}>AI Model Folder Location</span>
                       <span className={styles.settingHint}>
-                        Disarankan memilih drive selain C apabila ruang sistem kamu hampir penuh. Memindahkan lokasi otomatis membawa semua model yang sudah diunduh.
+                        Recommended to choose another drive if system storage is low. Automatically migrates downloaded models.
                       </span>
                     </div>
                     <div className={styles.btnRow}>
@@ -1102,7 +1207,7 @@ export function SettingsView({
                         disabled={busyKey !== null || !cachePathInput.trim()}
                         onClick={() => void handleMigrateCache()}
                       >
-                        {busyKey === 'migrate' ? 'Memindahkan...' : 'Pindah & Simpan'}
+                        {busyKey === 'migrate' ? 'Moving...' : 'Move & Save'}
                       </button>
                       <button
                         type="button"
@@ -1110,11 +1215,11 @@ export function SettingsView({
                         onClick={() => void kordoraApi.openFolderPath(cacheInfo.modelCacheDir)}
                       >
                         <FolderOpen size={14} />
-                        Buka Folder
+                        Open Folder
                       </button>
                     </div>
                     <div className={styles.btnRow}>
-                      <span className={styles.settingHint}>Pilihan cepat:</span>
+                      <span className={styles.settingHint}>Quick presets:</span>
                       <button
                         type="button"
                         className={`${styles.btn} ${styles.btnSm}`}
@@ -1137,16 +1242,16 @@ export function SettingsView({
                         disabled={busyKey !== null}
                         onClick={() => void handleMigrateCache(`${cacheInfo.appDataDir}\\models`)}
                       >
-                        Bawaan AppData
+                        Default AppData
                       </button>
                     </div>
                   </div>
 
                   <div className={styles.settingRowStack}>
                     <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Hapus Model AI Terpisah</span>
+                      <span className={styles.settingLabel}>Remove Individual AI Models</span>
                       <span className={styles.settingHint}>
-                        Hapus hanya model tertentu yang tidak lagi kamu gunakan tanpa menyentuh model lainnya.
+                        Delete only specific models you no longer use.
                       </span>
                     </div>
                     <div className={styles.btnRow}>
@@ -1154,28 +1259,28 @@ export function SettingsView({
                         type="button"
                         className={styles.btn}
                         disabled={busyKey !== null || !cacheInfo.btcInstalled}
-                        onClick={() => void handleDeleteModel('btc', 'Model BTC Transformer')}
+                        onClick={() => void handleDeleteModel('btc', 'BTC Transformer')}
                       >
                         <Trash2 size={13} />
-                        Hapus BTC Transformer
+                        Remove BTC Transformer
                       </button>
                       <button
                         type="button"
                         className={styles.btn}
                         disabled={busyKey !== null || !cacheInfo.cremaInstalled}
-                        onClick={() => void handleDeleteModel('crema', 'Model CREMA ONNX')}
+                        onClick={() => void handleDeleteModel('crema', 'CREMA ONNX')}
                       >
                         <Trash2 size={13} />
-                        Hapus CREMA ONNX ({formatBytes(cacheInfo.onnxBytes)})
+                        Remove CREMA ONNX ({formatBytes(cacheInfo.onnxBytes)})
                       </button>
                       <button
                         type="button"
                         className={styles.btn}
                         disabled={busyKey !== null || !cacheInfo.demucsInstalled}
-                        onClick={() => void handleDeleteModel('demucs', 'Model Demucs (htdemucs)')}
+                        onClick={() => void handleDeleteModel('demucs', 'Demucs (htdemucs)')}
                       >
                         <Trash2 size={13} />
-                        Hapus Demucs
+                        Remove Demucs
                       </button>
                       {cacheInfo.downloadedWhisperModels.map((m) => (
                         <button
@@ -1186,7 +1291,7 @@ export function SettingsView({
                           onClick={() => void handleDeleteModel(`whisper:${m}`, `Whisper (${m})`)}
                         >
                           <Trash2 size={13} />
-                          Hapus Whisper {m}
+                          Remove Whisper {m}
                         </button>
                       ))}
                     </div>
@@ -1194,9 +1299,9 @@ export function SettingsView({
 
                   <div className={styles.settingRowStack}>
                     <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Bersihkan Data Cache</span>
+                      <span className={styles.settingLabel}>Clean Cache Data</span>
                       <span className={styles.settingHint}>
-                        Membersihkan cache hanya menghapus file sementara atau model unduhan agar ruang penyimpanan lega. Semua lagu, lirik, dan chord editan kamu tetap aman.
+                        Clears temporary files or downloaded caches. Your saved songs, lyrics, and chord edits remain untouched.
                       </span>
                     </div>
                     <div className={styles.btnRow}>
@@ -1204,28 +1309,28 @@ export function SettingsView({
                         type="button"
                         className={styles.btn}
                         disabled={busyKey !== null || cacheInfo.tmpBytes === 0}
-                        onClick={() => void handleClearCache('tmp', 'File sementara')}
+                        onClick={() => void handleClearCache('tmp', 'Temporary files')}
                       >
                         <Trash2 size={14} />
-                        Hapus File Sementara ({formatBytes(cacheInfo.tmpBytes)})
+                        Clear Temporary Files ({formatBytes(cacheInfo.tmpBytes)})
                       </button>
                       <button
                         type="button"
                         className={styles.btn}
                         disabled={busyKey !== null || cacheInfo.stemsBytes === 0}
-                        onClick={() => void handleClearCache('stems', 'Cache pemisahan audio')}
+                        onClick={() => void handleClearCache('stems', 'Separated audio stem cache')}
                       >
                         <Trash2 size={14} />
-                        Hapus Cache Pemisahan Audio ({formatBytes(cacheInfo.stemsBytes)})
+                        Clear Stem Cache ({formatBytes(cacheInfo.stemsBytes)})
                       </button>
                       <button
                         type="button"
                         className={`${styles.btn} ${styles.btnDanger}`}
                         disabled={busyKey !== null || cacheInfo.modelCacheBytes === 0}
-                        onClick={() => void handleClearCache('models', 'Semua model AI')}
+                        onClick={() => void handleClearCache('models', 'All AI models')}
                       >
                         <Trash2 size={14} />
-                        Hapus Semua Model AI ({formatBytes(cacheInfo.modelCacheBytes)})
+                        Clear All AI Models ({formatBytes(cacheInfo.modelCacheBytes)})
                       </button>
                     </div>
                   </div>

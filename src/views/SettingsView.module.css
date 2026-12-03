@@ -1,8 +1,8 @@
 .page {
   width: 100%;
-  max-width: 1020px;
+  max-width: 1240px;
   margin: 0 auto;
-  padding-bottom: 48px;
+  padding: var(--s-lg) var(--s-xl) var(--s-xxl);
 }
 
 .layout {
@@ -519,4 +519,71 @@
   background: var(--c-surface);
   color: var(--c-ink);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.paletteGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.paletteCard {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--c-border);
+  background: var(--c-canvas);
+  color: var(--c-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+.paletteCard:hover {
+  border-color: var(--c-faint);
+  background: var(--c-surface);
+}
+
+.paletteCardActive {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft);
+  font-weight: 600;
+}
+
+.paletteDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.paletteDot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1px solid oklch(0 0 0 / 0.14);
+}
+
+.readinessGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--c-line);
+  background: var(--c-canvas);
+}
+
+.readinessItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  font-size: 12px;
 }

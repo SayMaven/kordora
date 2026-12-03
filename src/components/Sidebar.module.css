@@ -1,49 +1,50 @@
 .sidebar {
-  width: 220px;
+  width: 224px;
   flex-shrink: 0;
   background: var(--c-panel);
   border-right: 1px solid var(--c-border);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: var(--s-md) var(--s-sm);
-  transition: width 160ms ease;
+  padding: 14px 10px;
+  transition: width var(--dur-med) var(--ease-out);
+  user-select: none;
 }
 
 .collapsed {
   width: 64px;
   align-items: center;
-  padding: var(--s-md) var(--s-xs);
+  padding: 14px 8px;
 }
 
 .top {
   display: flex;
   flex-direction: column;
-  gap: var(--s-md);
+  gap: 14px;
 }
 
 .brandRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s-xs);
-  padding: 2px 4px;
+  gap: 8px;
+  padding: 2px 6px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: var(--s-xs);
+  gap: 9px;
   font-weight: 700;
   font-size: 15px;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   color: var(--c-ink);
 }
 
 .brandMark {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-sm);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-md);
   background: var(--c-accent);
   color: var(--c-accent-ink);
   display: inline-flex;
@@ -51,23 +52,33 @@
   justify-content: center;
   font-family: var(--f-mono);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 800;
   flex-shrink: 0;
+  box-shadow: var(--shadow-sm);
 }
 
-.version {
-  font-family: var(--f-mono);
-  font-size: 10px;
+.collapseBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--c-muted);
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-pill);
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.collapseBtn:hover {
+  background: var(--c-surface);
+  color: var(--c-ink);
 }
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .navBtn {
@@ -76,19 +87,23 @@
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   border: 1px solid transparent;
   background: transparent;
   color: var(--c-muted);
   font-size: 13px;
   font-weight: 500;
   text-align: left;
-  transition: background 120ms ease, color 120ms ease;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
 }
 
 .collapsed .navBtn {
   justify-content: center;
-  padding: 8px;
+  padding: 9px;
 }
 
 .navBtn:hover {
@@ -97,22 +112,59 @@
 }
 
 .navBtnActive {
-  background: var(--c-surface);
+  background: var(--c-surface-elevated);
   color: var(--c-ink);
   border-color: var(--c-border);
   font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 
 .navBtnActive svg {
   color: var(--c-accent);
 }
 
+.nowPlayingCard {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--c-accent) 28%, var(--c-border));
+  background: var(--c-accent-soft);
+  text-align: left;
+  transition: border-color var(--dur-fast) ease, transform var(--dur-fast) ease;
+}
+
+.nowPlayingCard:hover {
+  border-color: var(--c-accent);
+}
+
+.nowPlayingEyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--c-accent);
+}
+
+.nowPlayingTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--c-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .footer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   border-top: 1px solid var(--c-border);
-  padding-top: var(--s-sm);
+  padding-top: 10px;
 }
 
 .iconBtn {
@@ -121,20 +173,27 @@
   gap: 8px;
   width: 100%;
   padding: 7px 10px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   border: 1px solid transparent;
   background: transparent;
   color: var(--c-muted);
   font-size: 12px;
   font-weight: 500;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .collapsed .iconBtn {
   justify-content: center;
-  padding: 7px;
+  padding: 8px;
 }
 
 .iconBtn:hover {
   background: var(--c-surface);
   color: var(--c-ink);
+}
+
+.iconBtnActive {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-weight: 600;
 }

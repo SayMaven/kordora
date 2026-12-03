@@ -1,30 +1,35 @@
 :root {
   /* ── Surface & Structural (Warm Studio Paper — OKLCH) ── */
-  --c-canvas: oklch(0.985 0.004 85);
-  --c-panel: oklch(0.958 0.006 85);
-  --c-surface: oklch(0.995 0.002 85);
-  --c-border: oklch(0.890 0.008 85);
-  --c-line: oklch(0.930 0.005 85);
+  --c-canvas: oklch(0.982 0.004 85);
+  --c-panel: oklch(0.955 0.006 85);
+  --c-surface: oklch(0.996 0.002 85);
+  --c-surface-elevated: oklch(1.0 0.001 85);
+  --c-surface-hover: oklch(0.942 0.007 85);
+  --c-border: oklch(0.888 0.008 85);
+  --c-line: oklch(0.928 0.005 85);
 
   /* ── Text Hierarchy ── */
-  --c-ink: oklch(0.210 0.010 85);
-  --c-muted: oklch(0.480 0.010 85);
-  --c-faint: oklch(0.630 0.008 85);
+  --c-ink: oklch(0.205 0.012 85);
+  --c-muted: oklch(0.465 0.010 85);
+  --c-faint: oklch(0.620 0.008 85);
 
-  /* ── Interactive & Semantic Music Tokens ── */
-  --c-accent: oklch(0.500 0.190 258);
+  /* ── Interactive & Semantic Music Tokens (Default: Cobalt Studio) ── */
+  --c-accent: oklch(0.505 0.195 258);
+  --c-accent-hover: oklch(0.455 0.200 258);
   --c-accent-ink: oklch(0.985 0.004 258);
-  --c-accent-soft: oklch(0.500 0.190 258 / 0.12);
-  --c-root: oklch(0.580 0.170 32);
-  --c-root-soft: oklch(0.580 0.170 32 / 0.14);
-  --c-warn: oklch(0.620 0.160 75);
-  --c-warn-soft: oklch(0.620 0.160 75 / 0.14);
-  --c-danger: oklch(0.550 0.200 25);
-  --c-danger-soft: oklch(0.550 0.200 25 / 0.12);
+  --c-accent-soft: oklch(0.505 0.195 258 / 0.11);
+  --c-root: oklch(0.575 0.175 32);
+  --c-root-soft: oklch(0.575 0.175 32 / 0.14);
+  --c-success: oklch(0.525 0.155 152);
+  --c-success-soft: oklch(0.525 0.155 152 / 0.12);
+  --c-warn: oklch(0.610 0.165 75);
+  --c-warn-soft: oklch(0.610 0.165 75 / 0.14);
+  --c-danger: oklch(0.545 0.205 25);
+  --c-danger-soft: oklch(0.545 0.205 25 / 0.12);
   --c-grid: oklch(0.640 0.010 85);
 
   /* ── Practice Grass Heatmap (5 levels) ── */
-  --g0: oklch(0.930 0.005 85);
+  --g0: oklch(0.928 0.005 85);
   --g1: oklch(0.840 0.110 145);
   --g2: oklch(0.710 0.150 145);
   --g3: oklch(0.590 0.150 145);
@@ -45,45 +50,121 @@
 
   /* ── Radii ── */
   --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 12px;
+  --r-md: 9px;
+  --r-lg: 13px;
+  --r-xl: 16px;
   --r-pill: 9999px;
 
-  /* ── Elevation ── */
-  --shadow-popover: 0 8px 24px oklch(0.150 0.010 85 / 0.10);
+  /* ── Elevation & Motion ── */
+  --shadow-sm: 0 1px 2px oklch(0.160 0.010 85 / 0.05);
+  --shadow-md: 0 4px 14px oklch(0.160 0.010 85 / 0.07), 0 1px 3px oklch(0.160 0.010 85 / 0.04);
+  --shadow-lg: 0 14px 38px oklch(0.140 0.012 85 / 0.14), 0 4px 10px oklch(0.140 0.012 85 / 0.06);
+  --shadow-popover: var(--shadow-lg);
+  --dur-fast: 140ms;
+  --dur-med: 220ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-theme='dark'] {
   /* ── Surface & Structural (Midnight Amp — OKLCH) ── */
-  --c-canvas: oklch(0.160 0.010 85);
-  --c-panel: oklch(0.200 0.010 85);
-  --c-surface: oklch(0.225 0.010 85);
-  --c-border: oklch(0.280 0.010 85);
-  --c-line: oklch(0.240 0.008 85);
+  --c-canvas: oklch(0.152 0.010 260);
+  --c-panel: oklch(0.185 0.011 260);
+  --c-surface: oklch(0.215 0.012 260);
+  --c-surface-elevated: oklch(0.245 0.013 260);
+  --c-surface-hover: oklch(0.265 0.013 260);
+  --c-border: oklch(0.295 0.012 260);
+  --c-line: oklch(0.245 0.010 260);
 
   /* ── Text Hierarchy ── */
-  --c-ink: oklch(0.920 0.006 85);
-  --c-muted: oklch(0.650 0.008 85);
-  --c-faint: oklch(0.500 0.008 85);
+  --c-ink: oklch(0.935 0.006 85);
+  --c-muted: oklch(0.675 0.009 260);
+  --c-faint: oklch(0.515 0.009 260);
 
   /* ── Interactive & Semantic Music Tokens ── */
-  --c-accent: oklch(0.680 0.160 258);
-  --c-accent-ink: oklch(0.140 0.010 258);
-  --c-accent-soft: oklch(0.680 0.160 258 / 0.18);
-  --c-root: oklch(0.720 0.150 32);
-  --c-root-soft: oklch(0.720 0.150 32 / 0.20);
-  --c-warn: oklch(0.750 0.140 75);
-  --c-warn-soft: oklch(0.750 0.140 75 / 0.18);
-  --c-danger: oklch(0.680 0.180 25);
-  --c-danger-soft: oklch(0.680 0.180 25 / 0.18);
-  --c-grid: oklch(0.460 0.010 85);
+  --c-accent: oklch(0.685 0.165 258);
+  --c-accent-hover: oklch(0.735 0.155 258);
+  --c-accent-ink: oklch(0.135 0.015 258);
+  --c-accent-soft: oklch(0.685 0.165 258 / 0.18);
+  --c-root: oklch(0.725 0.155 32);
+  --c-root-soft: oklch(0.725 0.155 32 / 0.20);
+  --c-success: oklch(0.695 0.145 152);
+  --c-success-soft: oklch(0.695 0.145 152 / 0.18);
+  --c-warn: oklch(0.760 0.140 75);
+  --c-warn-soft: oklch(0.760 0.140 75 / 0.18);
+  --c-danger: oklch(0.685 0.180 25);
+  --c-danger-soft: oklch(0.685 0.180 25 / 0.18);
+  --c-grid: oklch(0.470 0.010 260);
 
   /* ── Practice Grass Heatmap (Dark) ── */
-  --g0: oklch(0.240 0.008 85);
+  --g0: oklch(0.235 0.008 260);
   --g1: oklch(0.400 0.110 145);
   --g2: oklch(0.510 0.140 145);
   --g3: oklch(0.610 0.155 145);
   --g4: oklch(0.700 0.160 145);
 
-  --shadow-popover: 0 10px 28px oklch(0.050 0.010 85 / 0.45);
+  --shadow-sm: 0 1px 2px oklch(0.050 0.010 260 / 0.35);
+  --shadow-md: 0 6px 18px oklch(0.040 0.010 260 / 0.40);
+  --shadow-lg: 0 16px 42px oklch(0.030 0.010 260 / 0.58);
+  --shadow-popover: var(--shadow-lg);
+}
+
+/* ── Curated OKLCH Studio Accent Palettes ── */
+:root[data-palette='sunburst'] {
+  --c-accent: oklch(0.560 0.165 50);
+  --c-accent-hover: oklch(0.505 0.170 50);
+  --c-accent-ink: oklch(0.990 0.004 50);
+  --c-accent-soft: oklch(0.560 0.165 50 / 0.12);
+  --c-root: oklch(0.520 0.175 255);
+  --c-root-soft: oklch(0.520 0.175 255 / 0.14);
+}
+[data-theme='dark'][data-palette='sunburst'] {
+  --c-accent: oklch(0.745 0.155 58);
+  --c-accent-hover: oklch(0.790 0.145 58);
+  --c-accent-ink: oklch(0.155 0.020 55);
+  --c-accent-soft: oklch(0.745 0.155 58 / 0.18);
+  --c-root: oklch(0.700 0.160 255);
+  --c-root-soft: oklch(0.700 0.160 255 / 0.20);
+}
+
+:root[data-palette='emerald'] {
+  --c-accent: oklch(0.505 0.145 158);
+  --c-accent-hover: oklch(0.455 0.150 158);
+  --c-accent-ink: oklch(0.985 0.004 158);
+  --c-accent-soft: oklch(0.505 0.145 158 / 0.12);
+}
+[data-theme='dark'][data-palette='emerald'] {
+  --c-accent: oklch(0.715 0.145 158);
+  --c-accent-hover: oklch(0.765 0.135 158);
+  --c-accent-ink: oklch(0.145 0.015 158);
+  --c-accent-soft: oklch(0.715 0.145 158 / 0.18);
+}
+
+:root[data-palette='violet'] {
+  --c-accent: oklch(0.515 0.195 292);
+  --c-accent-hover: oklch(0.465 0.200 292);
+  --c-accent-ink: oklch(0.985 0.004 292);
+  --c-accent-soft: oklch(0.515 0.195 292 / 0.11);
+}
+[data-theme='dark'][data-palette='violet'] {
+  --c-accent: oklch(0.705 0.175 292);
+  --c-accent-hover: oklch(0.755 0.165 292);
+  --c-accent-ink: oklch(0.145 0.015 292);
+  --c-accent-soft: oklch(0.705 0.175 292 / 0.18);
+}
+
+:root[data-palette='crimson'] {
+  --c-accent: oklch(0.525 0.195 18);
+  --c-accent-hover: oklch(0.475 0.200 18);
+  --c-accent-ink: oklch(0.985 0.004 18);
+  --c-accent-soft: oklch(0.525 0.195 18 / 0.11);
+  --c-root: oklch(0.520 0.165 245);
+  --c-root-soft: oklch(0.520 0.165 245 / 0.14);
+}
+[data-theme='dark'][data-palette='crimson'] {
+  --c-accent: oklch(0.695 0.175 18);
+  --c-accent-hover: oklch(0.745 0.165 18);
+  --c-accent-ink: oklch(0.145 0.015 18);
+  --c-accent-soft: oklch(0.695 0.175 18 / 0.18);
+  --c-root: oklch(0.700 0.155 245);
+  --c-root-soft: oklch(0.700 0.155 245 / 0.20);
 }
