@@ -201,6 +201,18 @@ export function SongStudioView({
   const [loopB, setLoopB] = useState<number | null>(null);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const hudProgressRef = useRef<HTMLDivElement | null>(null);
+  const activeCardProgressRef = useRef<HTMLSpanElement | null>(null);
+  const activeGlideOffsetRef = useRef<number>(0);
+  const scrollAnimRef = useRef<number>(0);
+  const userScrollingUntilRef = useRef<number>(0);
+  const playbackSnapshotRef = useRef<{
+    timeline: KordoraSong['timeline'];
+    bpm: number;
+    currentEvtStart: number;
+    currentEvtEnd: number;
+  }>({ timeline: [], bpm: 100, currentEvtStart: -1, currentEvtEnd: -1 });
 
   useEffect(() => {
     let active = true;
@@ -308,17 +320,59 @@ export function SongStudioView({
   useEffect(() => {
     if (!audioPlaying) return;
     let rafId = 0;
-    const tick = () => {
+    let lastReactSyncMs = 0;
+    let prevIdx = -2;
+    let prevBeat = -2;
+    let prevNextReady = false;
+
+    const tick = (now: number) => {
       const orig = audioRef.current;
       const inst = instAudioRef.current;
       if (orig) {
-        setAudioTime(orig.currentTime);
+        const t = orig.currentTime;
+        const snap = playbackSnapshotRef.current;
+        const beatDur = 60 / Math.max(40, snap.bpm);
+
+        let evtStart = snap.currentEvtStart;
+        let evtEnd = snap.currentEvtEnd;
+        const idx = snap.timeline.findIndex((evt) => t >= evt.start && t < evt.end);
+        if (idx >= 0) {
+          evtStart = snap.timeline[idx].start;
+          evtEnd = snap.timeline[idx].end;
+        }
+
+        let beat = -1;
+        let nextReady = false;
+        if (evtEnd > evtStart) {
+          const dur = Math.max(0.1, evtEnd - evtStart);
+          const progress = Math.min(1, Math.max(0, (t - evtStart) / dur));
+          const tf = `scaleX(${progress.toFixed(4)})`;
+          if (hudProgressRef.current) hudProgressRef.current.style.transform = tf;
+          if (activeCardProgressRef.current) activeCardProgressRef.current.style.transform = tf;
+          const beats = Math.min(8, Math.max(1, Math.round(dur / beatDur)));
+          beat = Math.min(beats - 1, Math.floor(progress * beats));
+          nextReady = idx >= 0 && idx + 1 < snap.timeline.length && (evtEnd - t) <= Math.min(0.65, beatDur);
+        }
+
+        if (
+          idx !== prevIdx ||
+          beat !== prevBeat ||
+          nextReady !== prevNextReady ||
+          now - lastReactSyncMs >= 140
+        ) {
+          prevIdx = idx;
+          prevBeat = beat;
+          prevNextReady = nextReady;
+          lastReactSyncMs = now;
+          setAudioTime(t);
+        }
+
         if (inst && inst.readyState >= 2) {
           if (!orig.paused && inst.paused) {
-            inst.currentTime = orig.currentTime;
+            inst.currentTime = t;
             void inst.play().catch(() => {});
-          } else if (Math.abs(inst.currentTime - orig.currentTime) > 0.08) {
-            inst.currentTime = orig.currentTime;
+          } else if (Math.abs(inst.currentTime - t) > 0.08) {
+            inst.currentTime = t;
           }
         }
       }
@@ -469,32 +523,127 @@ export function SongStudioView({
     );
   }, [displayedSong, audioTime]);
 
+  const cancelAndCommitScrollGlide = () => {
+    if (scrollAnimRef.current) {
+      window.cancelAnimationFrame(scrollAnimRef.current);
+      scrollAnimRef.current = 0;
+    }
+    const offset = activeGlideOffsetRef.current;
+    if (offset !== 0) {
+      activeGlideOffsetRef.current = 0;
+      if (sheetRef.current) {
+        sheetRef.current.style.transform = '';
+        sheetRef.current.style.willChange = '';
+      }
+      if (canvasRef.current) {
+        canvasRef.current.scrollTop -= offset;
+      }
+    }
+  };
+
   useEffect(() => {
     if (!audioPlaying || !autoFollow || activeTimelineIdx < 0) return;
+    if (performance.now() < userScrollingUntilRef.current) return;
+
     const rafId = window.requestAnimationFrame(() => {
       const el = activeCardRef.current;
       const container = canvasRef.current;
+      const sheet = sheetRef.current;
       if (!el) return;
       if (container) {
-        const elRect = el.getBoundingClientRect();
+        cancelAndCommitScrollGlide();
         const boxRect = container.getBoundingClientRect();
-        const topMargin = 72;
-        const bottomMargin = 96;
-        if (
-          elRect.top >= boxRect.top + topMargin &&
-          elRect.bottom <= boxRect.bottom - bottomMargin
-        ) {
+        if (boxRect.height > 0) {
+          const elRect = el.getBoundingClientRect();
+          const lyricRow = el.closest(`.${styles.lyricLine}`) as HTMLElement | null;
+          const rowTop = lyricRow ? Math.min(elRect.top, lyricRow.getBoundingClientRect().top) : elRect.top;
+          const rowBottom = lyricRow ? lyricRow.getBoundingClientRect().bottom : elRect.bottom;
+          const upperBound = boxRect.top + Math.min(64, boxRect.height * 0.12);
+          const lookAheadFloor = boxRect.top + Math.max(115, boxRect.height * 0.34);
+          const minBottomRoom = 190;
+          if (
+            rowTop >= upperBound &&
+            rowTop <= lookAheadFloor &&
+            rowBottom <= boxRect.bottom - minBottomRoom
+          ) {
+            return;
+          }
+          const desiredOffsetTop = Math.max(60, Math.round(boxRect.height * 0.22));
+          const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+          const startTop = container.scrollTop;
+          const targetTop = Math.max(
+            0,
+            Math.min(maxScroll, startTop + (rowTop - boxRect.top) - desiredOffsetTop),
+          );
+          const delta = targetTop - startTop;
+          if (Math.abs(delta) < 14) return;
+
+          const durationMs = Math.min(720, Math.max(440, Math.round(Math.abs(delta) * 2.3)));
+          const startedAt = performance.now();
+
+          if (sheet) {
+            // GPU-composited sub-pixel glide at full native monitor refresh rate (200Hz+)
+            container.scrollTop = targetTop;
+            activeGlideOffsetRef.current = delta;
+            sheet.style.willChange = 'transform';
+            sheet.style.transform = `translate3d(0, ${delta.toFixed(3)}px, 0)`;
+
+            const stepGlide = (now: number) => {
+              if (performance.now() < userScrollingUntilRef.current) {
+                cancelAndCommitScrollGlide();
+                return;
+              }
+              const t = Math.min(1, (now - startedAt) / durationMs);
+              const eased = 1 - Math.pow(1 - t, 3);
+              const rem = delta * (1 - eased);
+              activeGlideOffsetRef.current = rem;
+              sheet.style.transform = `translate3d(0, ${rem.toFixed(3)}px, 0)`;
+              if (t < 1) {
+                scrollAnimRef.current = window.requestAnimationFrame(stepGlide);
+              } else {
+                activeGlideOffsetRef.current = 0;
+                sheet.style.transform = '';
+                sheet.style.willChange = '';
+                scrollAnimRef.current = 0;
+              }
+            };
+            scrollAnimRef.current = window.requestAnimationFrame(stepGlide);
+          } else {
+            const stepScroll = (now: number) => {
+              if (performance.now() < userScrollingUntilRef.current) {
+                scrollAnimRef.current = 0;
+                return;
+              }
+              const t = Math.min(1, (now - startedAt) / durationMs);
+              const eased = 1 - Math.pow(1 - t, 3);
+              container.scrollTop = startTop + delta * eased;
+              if (t < 1) {
+                scrollAnimRef.current = window.requestAnimationFrame(stepScroll);
+              } else {
+                scrollAnimRef.current = 0;
+              }
+            };
+            scrollAnimRef.current = window.requestAnimationFrame(stepScroll);
+          }
           return;
         }
       }
-      el.scrollIntoView({
-        block: 'center',
-        behavior: 'smooth',
-        inline: 'nearest',
-      });
+      if (typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({
+          block: 'start',
+          behavior: 'smooth',
+          inline: 'nearest',
+        });
+      }
     });
     return () => window.cancelAnimationFrame(rafId);
   }, [audioPlaying, autoFollow, activeTimelineIdx, viewLayout]);
+
+  useEffect(() => {
+    return () => {
+      cancelAndCommitScrollGlide();
+    };
+  }, []);
 
   const chordVoicingCache = useMemo(() => {
     const map = new Map<string, ChordVoicing | null>();
@@ -566,6 +715,13 @@ export function SongStudioView({
     activeTimelineIdx + 2 < displayedSong.timeline.length
       ? displayedSong.timeline[activeTimelineIdx + 2]
       : null;
+
+  playbackSnapshotRef.current = {
+    timeline: displayedSong.timeline,
+    bpm,
+    currentEvtStart: currentEvt?.start ?? -1,
+    currentEvtEnd: currentEvt?.end ?? -1,
+  };
 
   const isTokenActive = (tok: { start?: number; end?: number }): boolean => {
     if (tok.start === undefined) return false;
@@ -1333,6 +1489,7 @@ export function SongStudioView({
             {currentEvt && (
               <div className={styles.cardProgressTrack}>
                 <div
+                  ref={hudProgressRef}
                   className={styles.cardProgressFill}
                   style={{ transform: `scaleX(${segProgress})` }}
                 />
@@ -1342,8 +1499,19 @@ export function SongStudioView({
         </div>
       )}
 
-      <div ref={canvasRef} className={styles.canvasArea}>
-        <div className={styles.sheetContainer}>
+      <div
+        ref={canvasRef}
+        className={styles.canvasArea}
+        onWheel={() => {
+          userScrollingUntilRef.current = performance.now() + 2000;
+          cancelAndCommitScrollGlide();
+        }}
+        onTouchStart={() => {
+          userScrollingUntilRef.current = performance.now() + 2000;
+          cancelAndCommitScrollGlide();
+        }}
+      >
+        <div ref={sheetRef} className={styles.sheetContainer}>
           <header className={styles.songHeading}>
             <div>
               <h1 className={styles.title}>{displayedSong.meta.title}</h1>
@@ -1645,7 +1813,7 @@ export function SongStudioView({
                         <span>{evt.isUserEdited ? 'edited' : `${Math.round(evt.confidence * 100)}%`}</span>
                       </div>
                       {isActive && totalSegBeats >= 2 && (
-                        <span className={styles.beatDots} aria-hidden="true">
+                        <span className={styles.cardBeatDots} aria-hidden="true">
                           {Array.from({ length: totalSegBeats }).map((_, bIdx) => (
                             <span
                               key={bIdx}
@@ -1657,6 +1825,7 @@ export function SongStudioView({
                       {isActive && (
                         <span className={styles.cardProgressTrack}>
                           <span
+                            ref={activeCardProgressRef}
                             className={styles.cardProgressFill}
                             style={{ display: 'block', transform: `scaleX(${segProgress})` }}
                           />
@@ -1735,7 +1904,7 @@ export function SongStudioView({
                                 </span>
                               )}
                               {active && tokTiming && tokTiming.beats >= 2 && (
-                                <span className={styles.beatDots} aria-hidden="true">
+                                <span className={styles.cardBeatDots} aria-hidden="true">
                                   {Array.from({ length: tokTiming.beats }).map((_, bIdx) => (
                                     <span
                                       key={bIdx}
@@ -1747,6 +1916,7 @@ export function SongStudioView({
                               {active && tokTiming && (
                                 <span className={styles.cardProgressTrack}>
                                   <span
+                                    ref={activeCardProgressRef}
                                     className={styles.cardProgressFill}
                                     style={{ display: 'block', transform: `scaleX(${tokTiming.progress})` }}
                                   />
@@ -1797,7 +1967,7 @@ export function SongStudioView({
                                   </span>
                                   {showDiagrams && renderInlineDiagram(shown)}
                                   {tokActive && tokTiming && tokTiming.beats >= 2 && (
-                                    <span className={styles.beatDots} aria-hidden="true">
+                                    <span className={styles.cardBeatDots} aria-hidden="true">
                                       {Array.from({ length: tokTiming.beats }).map((_, bIdx) => (
                                         <span
                                           key={bIdx}
@@ -1809,6 +1979,7 @@ export function SongStudioView({
                                   {tokActive && tokTiming && (
                                     <span className={styles.cardProgressTrack}>
                                       <span
+                                        ref={activeCardProgressRef}
                                         className={styles.cardProgressFill}
                                         style={{ display: 'block', transform: `scaleX(${tokTiming.progress})` }}
                                       />
@@ -2292,7 +2463,9 @@ export function SongStudioView({
               }}
               onTimeUpdate={(e) => {
                 const t = e.currentTarget.currentTime;
-                setAudioTime(t);
+                if (e.currentTarget.paused) {
+                  setAudioTime(t);
+                }
                 const d = e.currentTarget.duration;
                 if (Number.isFinite(d) && d > 0 && d !== audioDuration) {
                   setAudioDuration(d);
