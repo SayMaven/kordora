@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Sidebar, type StudioRoute } from './components/Sidebar';
+import { Button, Modal } from './components/ui';
 import { TUNING_PRESETS } from './domain/constants';
 import { parseChordProToSong } from './domain/songFormat';
 import type { ChordVoicing, KordoraSong } from './domain/types';
@@ -76,6 +77,16 @@ export function App() {
   const [collections, setCollections] = useState<ChordCollectionItem[]>([]);
   const [practiceLogs, setPracticeLogs] = useState<PracticeLogRecord[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [aiOnboardingOpen, setAiOnboardingOpen] = useState(false);
+  const [aiSetupBusy, setAiSetupBusy] = useState(false);
+  const [aiSetupProgress, setAiSetupProgress] = useState<{ percent: number; message: string } | null>(
+    null,
+  );
+  const [aiSetupError, setAiSetupError] = useState<string | null>(null);
+  const [missingPyDetails, setMissingPyDetails] = useState<{
+    python: boolean;
+    aiLibsReady: boolean;
+  } | null>(null);
 
   const tuning = TUNING_PRESETS[tuningId] ?? TUNING_PRESETS.standard;
 
@@ -118,9 +129,13 @@ export function App() {
         setPracticeLogs(logs);
 
         let savedLastSongId: string | null = null;
+        let aiSetupPromptDismissed = false;
         for (const entry of settings) {
           try {
             const val = JSON.parse(entry.valueJson);
+            if (entry.key === 'aiSetupPromptDismissed' && typeof val === 'boolean') {
+              aiSetupPromptDismissed = val;
+            }
             if (entry.key === 'theme' && (val === 'light' || val === 'dark')) setTheme(val);
             if (
               entry.key === 'paletteId' &&
@@ -178,6 +193,14 @@ export function App() {
           if (!active) return;
           setActiveSongId(first.id);
           setActiveSong(JSON.parse(first.songJson) as KordoraSong);
+        }
+
+        if (kordoraApi.isDesktopApp() && !aiSetupPromptDismissed) {
+          const tools = await kordoraApi.checkMediaTools();
+          if (active && (!tools.python || !tools.aiLibsReady)) {
+            setMissingPyDetails({ python: tools.python, aiLibsReady: tools.aiLibsReady });
+            setAiOnboardingOpen(true);
+          }
         }
       } catch (err) {
         console.error('Failed to bootstrap Kordora:', err);
@@ -382,6 +405,33 @@ export function App() {
   const headerMeta = ROUTE_TITLES[route];
   const showGlobalHeader = !(route === 'studio' && activeSong !== null);
 
+  const handleDismissAiOnboarding = () => {
+    if (aiSetupBusy) return;
+    setAiOnboardingOpen(false);
+    void kordoraApi.saveSetting('aiSetupPromptDismissed', true);
+  };
+
+  const handleRunOnboardingAiSetup = async () => {
+    setAiSetupBusy(true);
+    setAiSetupError(null);
+    setAiSetupProgress({ percent: 5, message: 'Downloading uv & preparing Python runtime...' });
+    const unlisten = await kordoraApi.listenAiSetupProgress((evt) => {
+      setAiSetupProgress({ percent: evt.percent, message: evt.message });
+    });
+    try {
+      await kordoraApi.setupAiRuntime();
+      await kordoraApi.saveSetting('aiSetupPromptDismissed', true);
+      setAiOnboardingOpen(false);
+      showToast('Python & AI libraries ready!');
+    } catch (err) {
+      setAiSetupError(err instanceof Error ? err.message : String(err));
+    } finally {
+      unlisten();
+      setAiSetupBusy(false);
+      setAiSetupProgress(null);
+    }
+  };
+
   return (
     <div className={styles.shell}>
       {!focusMode && (
@@ -513,6 +563,77 @@ export function App() {
           {toast}
         </div>
       )}
+
+      <Modal
+        open={aiOnboardingOpen}
+        onClose={handleDismissAiOnboarding}
+        title="Setup Python & AI Runtime"
+        subtitle="Diperlukan hanya untuk fitur Transkripsi Chord AI, Karaoke Demucs, dan Auto-Sync Lirik"
+        width={520}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 13 }}>
+          <p style={{ margin: 0, color: 'var(--c-muted)', lineHeight: 1.55 }}>
+            {missingPyDetails?.python
+              ? 'Python terdeteksi di perangkat ini, tetapi library AI (torch, transformers, demucs, stable-ts) belum terpasang.'
+              : 'Python belum terdeteksi di perangkat ini. Fitur dasar (ChordPro, Fretboard Lab, Synth, Tuner) tetap langsung bisa dipakai tanpa Python.'}
+          </p>
+          <p style={{ margin: 0, color: 'var(--c-muted)', lineHeight: 1.55 }}>
+            Klik tombol di bawah untuk mengunduh <strong>uv</strong> (~15 MB) dan memasang Python 3.11 + library AI secara terisolasi di folder data Kordora.
+          </p>
+
+          {aiSetupProgress && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span>{aiSetupProgress.message}</span>
+                <span className="mono">{aiSetupProgress.percent}%</span>
+              </div>
+              <div
+                style={{
+                  height: 7,
+                  borderRadius: 999,
+                  background: 'var(--c-panel)',
+                  overflow: 'hidden',
+                  border: '1px solid var(--c-border)',
+                }}
+              >
+                <div
+                  style={{
+                    height: '100%',
+                    width: `${Math.max(5, Math.min(100, aiSetupProgress.percent))}%`,
+                    background: 'var(--c-accent)',
+                    transition: 'width 200ms ease',
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {aiSetupError && (
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--c-danger)' }}>
+              {aiSetupError}
+            </p>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+            <Button
+              variant="ghost"
+              size="md"
+              onClick={handleDismissAiOnboarding}
+              disabled={aiSetupBusy}
+            >
+              Lewati Dulu
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => void handleRunOnboardingAiSetup()}
+              disabled={aiSetupBusy}
+            >
+              {aiSetupBusy ? 'Memasang...' : 'Unduh uv & Pasang AI'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

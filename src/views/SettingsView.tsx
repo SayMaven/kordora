@@ -5,8 +5,10 @@ import {
   ChevronDown,
   Cpu,
   Download,
+  ExternalLink,
   FolderOpen,
   HardDrive,
+  Info,
   Moon,
   RefreshCw,
   Sliders,
@@ -17,6 +19,7 @@ import { TUNING_PRESETS } from '../domain/constants';
 import type { PaletteId } from '../App';
 import {
   kordoraApi,
+  type AppInfo,
   type MediaToolStatus,
   type StorageCacheInfo,
 } from '../lib/kordoraApi';
@@ -26,7 +29,7 @@ export type ChordEngineOption = 'btc-transformer' | 'crema-onnx' | 'dsp-fallback
 export type BtcVocaOption = 'large' | 'small';
 export type WhisperModelOption = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3' | 'turbo';
 export type AlignLanguageOption = 'auto' | 'id' | 'ja' | 'en';
-type SettingsTab = 'general' | 'models' | 'storage';
+type SettingsTab = 'general' | 'models' | 'storage' | 'about';
 
 interface SettingsViewProps {
   theme: 'light' | 'dark';
@@ -267,6 +270,7 @@ export function SettingsView({
   const [tab, setTab] = useState<SettingsTab>('general');
   const [cacheInfo, setCacheInfo] = useState<StorageCacheInfo | null>(null);
   const [mediaTools, setMediaTools] = useState<MediaToolStatus | null>(null);
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [cachePathInput, setCachePathInput] = useState('');
   const [mediaPathInput, setMediaPathInput] = useState('');
   const [loadingCache, setLoadingCache] = useState(false);
@@ -276,16 +280,18 @@ export function SettingsView({
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadCacheInfo = async () => {
+  const loadCacheInfo = async (forceRefresh = false) => {
     setLoadingCache(true);
     setErrorMsg(null);
     try {
-      const [info, tools] = await Promise.all([
-        kordoraApi.getStorageCacheInfo(),
-        kordoraApi.checkMediaTools(),
+      const [info, tools, appMeta] = await Promise.all([
+        kordoraApi.getStorageCacheInfo(forceRefresh),
+        kordoraApi.checkMediaTools(forceRefresh),
+        kordoraApi.getAppInfo(),
       ]);
       setCacheInfo(info);
       setMediaTools(tools);
+      setAppInfo(appMeta);
       if (info) {
         setCachePathInput(info.modelCacheDir);
         setMediaPathInput(info.mediaCacheDir);
@@ -298,7 +304,7 @@ export function SettingsView({
   };
 
   useEffect(() => {
-    void loadCacheInfo();
+    void loadCacheInfo(false);
     let unlisten: (() => void) | undefined;
     void kordoraApi
       .listenModelDownloadProgress((evt) => {
@@ -353,6 +359,26 @@ export function SettingsView({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
+      setBusyKey(null);
+      setDownloadProgress(null);
+    }
+  };
+
+  const handleSetupAiRuntime = async () => {
+    setBusyKey('dl:ai-runtime');
+    setDownloadProgress({ percent: 5, message: 'Preparing uv & Python AI runtime...' });
+    setErrorMsg(null);
+    const unlisten = await kordoraApi.listenAiSetupProgress((evt) => {
+      setDownloadProgress({ percent: evt.percent, message: evt.message });
+    });
+    try {
+      const updatedTools = await kordoraApi.setupAiRuntime();
+      setMediaTools(updatedTools);
+      onNotify('Python & AI libraries are installed and ready.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      unlisten();
       setBusyKey(null);
       setDownloadProgress(null);
     }
@@ -455,6 +481,14 @@ export function SettingsView({
           >
             <HardDrive size={16} />
             Storage &amp; Cache
+          </button>
+          <button
+            type="button"
+            className={`${styles.navItem} ${tab === 'about' ? styles.navItemActive : ''}`}
+            onClick={() => setTab('about')}
+          >
+            <Info size={16} />
+            About Kordora
           </button>
         </nav>
 
@@ -713,7 +747,7 @@ export function SettingsView({
                     type="button"
                     className={`${styles.btn} ${styles.btnSm}`}
                     disabled={loadingCache || busyKey !== null}
-                    onClick={() => void loadCacheInfo()}
+                    onClick={() => void loadCacheInfo(true)}
                   >
                     <RefreshCw size={13} />
                     Refresh Status
@@ -766,6 +800,22 @@ export function SettingsView({
                         }`}
                       >
                         {mediaTools?.ffmpeg ? 'Installed' : 'Missing'}
+                      </span>
+                    </div>
+                    <div className={styles.readinessItem}>
+                      <span>Python &amp; AI Runtime</span>
+                      <span
+                        className={`${styles.badge} ${
+                          mediaTools?.python && mediaTools?.aiLibsReady
+                            ? styles.badgeSuccess
+                            : styles.badgeWarn
+                        }`}
+                      >
+                        {mediaTools?.python && mediaTools?.aiLibsReady
+                          ? 'Ready'
+                          : mediaTools?.python
+                            ? 'Libs Missing'
+                            : 'Not Installed'}
                       </span>
                     </div>
                   </div>
@@ -1046,17 +1096,69 @@ export function SettingsView({
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Required for MP3/FLAC/M4A/Opus decoding and cover extraction. Place in system PATH or {cacheInfo.appDataDir}\bin\ffmpeg.exe.
+                          Required for MP3/FLAC/M4A/Opus decoding and cover extraction. Place in system PATH or {cacheInfo.appDataDir}/bin.
                         </span>
                       </div>
                       <button
                         type="button"
                         className={`${styles.btn} ${styles.btnSm}`}
-                        onClick={() => void kordoraApi.openFolderPath(`${cacheInfo.appDataDir}\\bin`)}
+                        onClick={() => void kordoraApi.openFolderPath(`${cacheInfo.appDataDir}/bin`)}
                       >
                         <FolderOpen size={13} />
                         Open bin Folder
                       </button>
+                    </div>
+
+                    {/* 6. Python & AI Runtime via uv */}
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          Python &amp; AI Libraries (via uv)
+                          {mediaTools?.python && mediaTools?.aiLibsReady ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} />
+                              {mediaTools.pythonVersion || 'Python'} · Ready
+                              {mediaTools.pythonSource === 'app-venv'
+                                ? ' (App Venv)'
+                                : mediaTools.pythonSource === 'dev-venv'
+                                  ? ' (Dev Venv)'
+                                  : ' (System)'}
+                            </span>
+                          ) : mediaTools?.python ? (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                              {mediaTools.pythonVersion || 'Python'} · AI Libs Missing
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                              Not Installed
+                            </span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>
+                          Downloads uv (~15 MB) if needed, provisions an isolated Python 3.11 runtime, and installs numpy, torch, transformers, demucs, stable-ts, onnxruntime &amp; librosa.
+                        </span>
+                      </div>
+                      <div className={styles.btnRow}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${
+                            mediaTools?.python && mediaTools?.aiLibsReady
+                              ? styles.btnSm
+                              : styles.btnPrimary
+                          }`}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleSetupAiRuntime()}
+                        >
+                          <Download size={14} />
+                          {busyKey === 'dl:ai-runtime'
+                            ? 'Setting up...'
+                            : mediaTools?.python && mediaTools?.aiLibsReady
+                              ? 'Re-install / Update AI Libs'
+                              : mediaTools?.uv
+                                ? 'Setup Python & AI Libs'
+                                : 'Download uv & Setup AI'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1076,7 +1178,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className={`${styles.btn} ${styles.btnSm}`}
-                  onClick={() => void loadCacheInfo()}
+                  onClick={() => void loadCacheInfo(true)}
                   disabled={loadingCache || busyKey !== null}
                 >
                   <RefreshCw size={13} />
@@ -1337,6 +1439,150 @@ export function SettingsView({
                 </div>
               )}
             </section>
+          )}
+
+          {tab === 'about' && (
+            <>
+              <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                    <img
+                      src="/kordora.svg"
+                      alt="Kordora"
+                      width={44}
+                      height={44}
+                      style={{ flexShrink: 0, display: 'block' }}
+                    />
+                    <div>
+                      <h2 className={styles.sectionTitle}>
+                        {appInfo?.name ?? 'Kordora'}{' '}
+                        <span className={`${styles.badge} ${styles.badgeAccent}`} style={{ marginLeft: 6 }}>
+                          v{appInfo?.version ?? '0.1.0'}
+                        </span>
+                      </h2>
+                      <p className={styles.sectionSub}>
+                        Local-First Desktop Guitar Studio, Chord Lab &amp; AI Transcription
+                      </p>
+                    </div>
+                  </div>
+                  <div className={styles.btnRow}>
+                    <button
+                      type="button"
+                      className={styles.btn}
+                      onClick={() =>
+                        void kordoraApi.openExternalUrl('https://github.com/SayMaven/kordora')
+                      }
+                    >
+                      <ExternalLink size={13} />
+                      GitHub Repository
+                    </button>
+                  </div>
+                </div>
+
+                <div className={styles.rowList}>
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Developer &amp; Maintainer</span>
+                      <span className={styles.settingHint}>
+                        Built and maintained by SayMaven &amp; Kordora contributors.
+                      </span>
+                    </div>
+                    <span className={`${styles.badge} ${styles.badgeNeutral}`}>SayMaven</span>
+                  </div>
+
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>License</span>
+                      <span className={styles.settingHint}>
+                        Open-source copyleft software licensed under GNU General Public License v3.0 (GPL-3.0-only).
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className={`${styles.btn} ${styles.btnSm}`}
+                      onClick={() =>
+                        void kordoraApi.openExternalUrl(
+                          'https://github.com/SayMaven/kordora/blob/main/LICENSE',
+                        )
+                      }
+                    >
+                      <ExternalLink size={12} />
+                      GPL-3.0
+                    </button>
+                  </div>
+
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Storage &amp; Database</span>
+                      <span className={styles.settingHint}>
+                        {appInfo?.dbPath ?? 'Local SQLite (WAL + FTS5)'}
+                      </span>
+                    </div>
+                    <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                      {appInfo?.storageMode ?? 'local-only'}
+                    </span>
+                  </div>
+                </div>
+              </section>
+
+              <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <div>
+                    <h2 className={styles.sectionTitle}>Engines, Frameworks &amp; AI Models</h2>
+                    <p className={styles.sectionSub}>
+                      Core technologies and local inference models powering Kordora.
+                    </p>
+                  </div>
+                </div>
+
+                <div className={styles.rowList}>
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Desktop Shell &amp; Backend</span>
+                      <span className={styles.settingHint}>
+                        Tauri v2 · Rust (2024 Edition) · SQLite (rusqlite, WAL + FTS5) · React 19 · TypeScript · OKLCH Design System
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Music Theory &amp; Audio Engine</span>
+                      <span className={styles.settingHint}>
+                        Dynamic fretboard voicing solver (58 chord qualities, 6 tunings + custom, 7 scales), ChordPro &amp; LRC parsers, Web Audio guitar synth &amp; real-time pitch tuner.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Chord Recognition Models</span>
+                      <span className={styles.settingHint}>
+                        puar-playground/btc-chord (Bi-Directional Transformer) · crema_chords.onnx (CREMA ONNX) · ffmpeg + numpy Chroma DSP fallback.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Stem Separation &amp; Lyrics Alignment</span>
+                      <span className={styles.settingHint}>
+                        Meta Demucs (htdemucs) for vocal/instrumental isolation · LRCLIB API + stable-whisper (stable-ts) &amp; silero-vad for lyric timestamp sync.
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>Media &amp; Runtime Tooling</span>
+                      <span className={styles.settingHint}>
+                        yt-dlp (YouTube audio extraction) · FFmpeg (audio decoding &amp; artwork) · Astral uv (isolated Python 3.11 AI runtime).
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </>
           )}
         </div>
       </div>

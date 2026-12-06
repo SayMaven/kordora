@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   STARTER_CHORDPRO_SONGS,
   extractPlainLyrics,
@@ -112,6 +113,17 @@ export interface MediaToolStatus {
   ffmpeg: boolean;
   ytDlpVersion: string;
   ytDlpSource: string;
+  python: boolean;
+  pythonVersion: string;
+  pythonSource: string;
+  aiLibsReady: boolean;
+  uv: boolean;
+}
+
+export interface AiSetupProgressEvent {
+  stage: string;
+  percent: number;
+  message: string;
 }
 
 export interface YoutubeProgressEvent {
@@ -210,6 +222,12 @@ function writeLs<T>(key: string, value: T): void {
     // Ignore storage quota errors in fallback mode
   }
 }
+
+let cachedMediaTools: MediaToolStatus | null = null;
+let pendingMediaTools: Promise<MediaToolStatus> | null = null;
+let cachedStorageInfo: StorageCacheInfo | null = null;
+let pendingStorageInfo: Promise<StorageCacheInfo | null> | null = null;
+const thumbnailCache = new Map<string, string | null>();
 
 export function buildSaveSongInput(
   id: string,
@@ -401,18 +419,65 @@ export const kordoraApi = {
     return this.listSongs();
   },
 
-  async checkMediaTools(): Promise<MediaToolStatus> {
+  isDesktopApp(): boolean {
+    return isTauriRuntime();
+  },
+
+  async openExternalUrl(url: string): Promise<void> {
     if (isTauriRuntime()) {
-      return invoke<MediaToolStatus>('check_media_tools');
+      await openUrl(url);
+      return;
     }
-    return { ytDlp: false, ffmpeg: false, ytDlpVersion: '', ytDlpSource: 'missing' };
+    window.open(url, '_blank', 'noopener,noreferrer');
+  },
+
+  async checkMediaTools(forceRefresh = false): Promise<MediaToolStatus> {
+    if (!isTauriRuntime()) {
+      return {
+        ytDlp: false,
+        ffmpeg: false,
+        ytDlpVersion: '',
+        ytDlpSource: 'missing',
+        python: false,
+        pythonVersion: '',
+        pythonSource: 'missing',
+        aiLibsReady: false,
+        uv: false,
+      };
+    }
+    if (!forceRefresh && cachedMediaTools) {
+      return cachedMediaTools;
+    }
+    if (!forceRefresh && pendingMediaTools) {
+      return pendingMediaTools;
+    }
+    pendingMediaTools = invoke<MediaToolStatus>('check_media_tools')
+      .then((res) => {
+        cachedMediaTools = res;
+        return res;
+      })
+      .finally(() => {
+        pendingMediaTools = null;
+      });
+    return pendingMediaTools;
   },
 
   async downloadYtDlp(): Promise<MediaToolStatus> {
     if (!isTauriRuntime()) {
       throw new Error('Unduhan yt-dlp hanya tersedia di aplikasi desktop Tauri.');
     }
-    return invoke<MediaToolStatus>('download_yt_dlp');
+    const res = await invoke<MediaToolStatus>('download_yt_dlp');
+    cachedMediaTools = res;
+    return res;
+  },
+
+  async setupAiRuntime(): Promise<MediaToolStatus> {
+    if (!isTauriRuntime()) {
+      throw new Error('Setup AI Runtime hanya tersedia di aplikasi desktop Tauri.');
+    }
+    const res = await invoke<MediaToolStatus>('setup_ai_runtime');
+    cachedMediaTools = res;
+    return res;
   },
 
   async importYoutubeSong(url: string): Promise<SongRecord> {
@@ -524,9 +589,25 @@ export const kordoraApi = {
     return () => {};
   },
 
+  async listenAiSetupProgress(
+    handler: (evt: AiSetupProgressEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<AiSetupProgressEvent>('ai-setup-progress', (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+
   async readSongThumbnail(songId: string): Promise<string | null> {
     if (!isTauriRuntime()) return null;
-    return invoke<string | null>('read_song_thumbnail', { songId });
+    if (thumbnailCache.has(songId)) {
+      return thumbnailCache.get(songId) ?? null;
+    }
+    const val = await invoke<string | null>('read_song_thumbnail', { songId });
+    thumbnailCache.set(songId, val);
+    return val;
   },
 
   async previewYoutubeInfo(url: string): Promise<YoutubePreviewInfo | null> {
@@ -534,30 +615,50 @@ export const kordoraApi = {
     return invoke<YoutubePreviewInfo>('preview_youtube_info', { url });
   },
 
-  async getStorageCacheInfo(): Promise<StorageCacheInfo | null> {
+  async getStorageCacheInfo(forceRefresh = false): Promise<StorageCacheInfo | null> {
     if (!isTauriRuntime()) return null;
-    return invoke<StorageCacheInfo>('get_storage_cache_info');
+    if (!forceRefresh && cachedStorageInfo) {
+      return cachedStorageInfo;
+    }
+    if (!forceRefresh && pendingStorageInfo) {
+      return pendingStorageInfo;
+    }
+    pendingStorageInfo = invoke<StorageCacheInfo>('get_storage_cache_info')
+      .then((res) => {
+        cachedStorageInfo = res;
+        return res;
+      })
+      .finally(() => {
+        pendingStorageInfo = null;
+      });
+    return pendingStorageInfo;
   },
 
   async migrateModelCache(newDir: string): Promise<StorageCacheInfo> {
     if (!isTauriRuntime()) {
       throw new Error('Pengelolaan cache hanya tersedia di aplikasi desktop Tauri.');
     }
-    return invoke<StorageCacheInfo>('migrate_model_cache', { newDir });
+    const res = await invoke<StorageCacheInfo>('migrate_model_cache', { newDir });
+    cachedStorageInfo = res;
+    return res;
   },
 
   async migrateMediaCache(newDir: string): Promise<StorageCacheInfo> {
     if (!isTauriRuntime()) {
       throw new Error('Pengelolaan folder lagu hanya tersedia di aplikasi desktop Tauri.');
     }
-    return invoke<StorageCacheInfo>('migrate_media_cache', { newDir });
+    const res = await invoke<StorageCacheInfo>('migrate_media_cache', { newDir });
+    cachedStorageInfo = res;
+    return res;
   },
 
   async clearCacheData(target: 'models' | 'stems' | 'tmp' | 'all'): Promise<StorageCacheInfo> {
     if (!isTauriRuntime()) {
       throw new Error('Pembersihan cache hanya tersedia di aplikasi desktop Tauri.');
     }
-    return invoke<StorageCacheInfo>('clear_cache_data', { target });
+    const res = await invoke<StorageCacheInfo>('clear_cache_data', { target });
+    cachedStorageInfo = res;
+    return res;
   },
 
   async openFolderPath(path: string): Promise<void> {
@@ -569,14 +670,18 @@ export const kordoraApi = {
     if (!isTauriRuntime()) {
       throw new Error('Unduhan model AI hanya tersedia di aplikasi desktop Tauri.');
     }
-    return invoke<StorageCacheInfo>('download_ai_model', { modelKey });
+    const res = await invoke<StorageCacheInfo>('download_ai_model', { modelKey });
+    cachedStorageInfo = res;
+    return res;
   },
 
   async deleteAiModel(modelKey: string): Promise<StorageCacheInfo> {
     if (!isTauriRuntime()) {
       throw new Error('Penghapusan model AI hanya tersedia di aplikasi desktop Tauri.');
     }
-    return invoke<StorageCacheInfo>('delete_ai_model', { modelKey });
+    const res = await invoke<StorageCacheInfo>('delete_ai_model', { modelKey });
+    cachedStorageInfo = res;
+    return res;
   },
 
   async listenModelDownloadProgress(

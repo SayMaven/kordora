@@ -97,9 +97,11 @@ pub fn save_setting(
 }
 
 #[tauri::command]
-pub fn check_media_tools(app: AppHandle) -> MediaToolStatus {
+pub async fn check_media_tools(app: AppHandle) -> KordoraResult<MediaToolStatus> {
     let app_data_dir = app.path().app_data_dir().ok();
-    youtube::check_media_tools(app_data_dir.as_deref())
+    tauri::async_runtime::spawn_blocking(move || youtube::check_media_tools(app_data_dir.as_deref()))
+        .await
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal memeriksa media tools: {e}")))
 }
 
 #[tauri::command]
@@ -109,6 +111,15 @@ pub async fn download_yt_dlp(app: AppHandle) -> KordoraResult<MediaToolStatus> {
         .app_data_dir()
         .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
     youtube::download_yt_dlp(&app_data_dir).await
+}
+
+#[tauri::command]
+pub async fn setup_ai_runtime(app: AppHandle) -> KordoraResult<MediaToolStatus> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    crate::analyzer::setup_ai_runtime_with_uv(&app, &app_data_dir).await
 }
 
 #[tauri::command]
@@ -667,15 +678,18 @@ fn move_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 #[tauri::command]
-pub fn get_storage_cache_info(
-    app: AppHandle,
-    db: State<'_, Database>,
-) -> KordoraResult<StorageCacheInfo> {
+pub async fn get_storage_cache_info(app: AppHandle) -> KordoraResult<StorageCacheInfo> {
     let app_data_dir = app
         .path()
         .app_data_dir()
         .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
-    Ok(build_storage_cache_info(&db, &app_data_dir))
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app_clone.state::<Database>();
+        build_storage_cache_info(&db, &app_data_dir)
+    })
+    .await
+    .map_err(|e| KordoraError::InvalidInput(format!("Gagal membaca info cache: {e}")))
 }
 
 #[tauri::command]

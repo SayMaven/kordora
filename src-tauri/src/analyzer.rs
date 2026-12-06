@@ -66,25 +66,116 @@ fn new_command(program: &str) -> Command {
     cmd
 }
 
-fn resolve_python_executable(app_data_dir: &Path) -> PathBuf {
-    let candidates = [
-        app_data_dir.join("venv").join("Scripts").join("python.exe"),
-        app_data_dir.join("venv").join("bin").join("python"),
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSetupProgressEvent {
+    pub stage: String,
+    pub percent: u8,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PythonRuntimeStatus {
+    pub python: bool,
+    pub python_version: String,
+    pub python_source: String,
+    pub ai_libs_ready: bool,
+    pub uv: bool,
+}
+
+pub fn resolve_python_executable_with_source(app_data_dir: Option<&Path>) -> (PathBuf, &'static str) {
+    if let Some(dir) = app_data_dir {
+        let app_win = dir.join("venv").join("Scripts").join("python.exe");
+        if app_win.exists() {
+            return (app_win, "app-venv");
+        }
+        let app_unix = dir.join("venv").join("bin").join("python");
+        if app_unix.exists() {
+            return (app_unix, "app-venv");
+        }
+    }
+    let dev_candidates = [
         PathBuf::from("../.venv/Scripts/python.exe"),
         PathBuf::from(".venv/Scripts/python.exe"),
         PathBuf::from("../.venv/bin/python"),
         PathBuf::from(".venv/bin/python"),
     ];
-    for candidate in candidates {
+    for candidate in dev_candidates {
         if candidate.exists() {
-            return candidate;
+            return (candidate, "dev-venv");
         }
     }
-    PathBuf::from(if cfg!(target_os = "windows") {
-        "python"
+    #[cfg(not(target_os = "windows"))]
+    {
+        for dir in crate::youtube::extra_system_bin_dirs() {
+            let p3 = dir.join("python3");
+            if p3.is_file() {
+                return (p3, "system");
+            }
+        }
+    }
+    (
+        PathBuf::from(if cfg!(target_os = "windows") {
+            "python"
+        } else {
+            "python3"
+        }),
+        "system",
+    )
+}
+
+fn resolve_python_executable(app_data_dir: &Path) -> PathBuf {
+    resolve_python_executable_with_source(Some(app_data_dir)).0
+}
+
+pub fn inspect_python_status(app_data_dir: Option<&Path>) -> PythonRuntimeStatus {
+    let (python_exe, source) = resolve_python_executable_with_source(app_data_dir);
+    let ver_out = new_command(&python_exe.to_string_lossy())
+        .arg("--version")
+        .output();
+    let (python, python_version, python_source) = match ver_out {
+        Ok(out) if out.status.success() => {
+            let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let ver = if raw.is_empty() {
+                String::from_utf8_lossy(&out.stderr).trim().to_string()
+            } else {
+                raw
+            };
+            (true, ver, source.to_string())
+        }
+        _ => (false, String::new(), "missing".to_string()),
+    };
+
+    let ai_libs_ready = if python {
+        new_command(&python_exe.to_string_lossy())
+            .args([
+                "-c",
+                "import importlib.util, sys; mods = ['numpy', 'torch', 'transformers', 'demucs', 'stable_whisper', 'onnxruntime']; sys.exit(0 if all(importlib.util.find_spec(m) is not None for m in mods) else 1)",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     } else {
-        "python3"
-    })
+        false
+    };
+
+    let uv = crate::youtube::new_tool_command(app_data_dir, "uv")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    PythonRuntimeStatus {
+        python,
+        python_version,
+        python_source,
+        ai_libs_ready,
+        uv,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -108,9 +199,12 @@ pub fn resolve_model_cache_dir(db: Option<&Database>, app_data_dir: &Path) -> Pa
             return PathBuf::from(trimmed);
         }
     }
-    let preferred_d = PathBuf::from(r"D:\Kordora\models");
-    if preferred_d.exists() {
-        return preferred_d;
+    #[cfg(target_os = "windows")]
+    {
+        let preferred_d = PathBuf::from(r"D:\Kordora\models");
+        if preferred_d.exists() {
+            return preferred_d;
+        }
     }
     app_data_dir.join("models")
 }
@@ -127,9 +221,12 @@ pub fn resolve_media_cache_dir(db: Option<&Database>, app_data_dir: &Path) -> Pa
             return PathBuf::from(trimmed);
         }
     }
-    let preferred_d = PathBuf::from(r"D:\Kordora\media");
-    if preferred_d.exists() {
-        return preferred_d;
+    #[cfg(target_os = "windows")]
+    {
+        let preferred_d = PathBuf::from(r"D:\Kordora\media");
+        if preferred_d.exists() {
+            return preferred_d;
+        }
     }
     app_data_dir.join("media")
 }
@@ -167,6 +264,7 @@ pub fn resolve_btc_voca(db: Option<&Database>) -> String {
     "large".to_string()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_python_script_with_progress(
     app: &AppHandle,
     app_data_dir: &Path,
@@ -198,6 +296,11 @@ fn run_python_script_with_progress(
     let current_path = std::env::var_os("PATH").unwrap_or_default();
     let mut paths = std::env::split_paths(&current_path).collect::<Vec<_>>();
     paths.insert(0, bin_dir.clone());
+    for extra in crate::youtube::extra_system_bin_dirs() {
+        if !paths.contains(&extra) {
+            paths.push(extra);
+        }
+    }
     if let Ok(joined) = std::env::join_paths(paths) {
         cmd.env("PATH", joined);
     }
@@ -209,7 +312,16 @@ fn run_python_script_with_progress(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan Python sidecar: {e}")))?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                KordoraError::InvalidInput(
+                    "Python belum terpasang. Buka Settings -> AI & Media Runtime untuk mengunduh Python + library AI via uv."
+                        .to_string(),
+                )
+            } else {
+                KordoraError::InvalidInput(format!("Gagal menjalankan Python sidecar: {e}"))
+            }
+        })?;
 
     let event = event_name.to_string();
     let stderr_handle = child.stderr.take().map(|stderr| {
@@ -275,6 +387,7 @@ fn run_python_script_with_progress(
     Ok(stdout_buf)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_python_analyzer(
     app: &AppHandle,
     app_data_dir: &Path,
@@ -316,6 +429,7 @@ pub fn run_python_analyzer(
     Ok(result)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_python_aligner(
     app: &AppHandle,
     app_data_dir: &Path,
@@ -578,6 +692,259 @@ pub fn analyze_and_update_song(
     })?;
 
     Ok(saved)
+}
+
+fn emit_setup_progress(app: &AppHandle, stage: &str, percent: u8, message: impl Into<String>) {
+    let _ = app.emit(
+        "ai-setup-progress",
+        AiSetupProgressEvent {
+            stage: stage.to_string(),
+            percent,
+            message: message.into(),
+        },
+    );
+}
+
+fn find_file_recursive(dir: &Path, filename: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_file_recursive(&path, filename) {
+                return Some(found);
+            }
+        } else if path.file_name().and_then(|n| n.to_str()) == Some(filename) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn uv_download_asset() -> (&'static str, &'static str, &'static str) {
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        (
+            "https://github.com/astral-sh/uv/releases/latest/download/uv-aarch64-pc-windows-msvc.zip",
+            "uv-download.zip",
+            "uv.exe",
+        )
+    }
+    #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
+    {
+        (
+            "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip",
+            "uv-download.zip",
+            "uv.exe",
+        )
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        (
+            "https://github.com/astral-sh/uv/releases/latest/download/uv-aarch64-apple-darwin.tar.gz",
+            "uv-download.tar.gz",
+            "uv",
+        )
+    }
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        (
+            "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-apple-darwin.tar.gz",
+            "uv-download.tar.gz",
+            "uv",
+        )
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), target_arch = "aarch64"))]
+    {
+        (
+            "https://github.com/astral-sh/uv/releases/latest/download/uv-aarch64-unknown-linux-gnu.tar.gz",
+            "uv-download.tar.gz",
+            "uv",
+        )
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_arch = "aarch64")))]
+    {
+        (
+            "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-gnu.tar.gz",
+            "uv-download.tar.gz",
+            "uv",
+        )
+    }
+}
+
+pub async fn setup_ai_runtime_with_uv(
+    app: &AppHandle,
+    app_data_dir: &Path,
+) -> KordoraResult<crate::youtube::MediaToolStatus> {
+    let bin_dir = app_data_dir.join("bin");
+    std::fs::create_dir_all(&bin_dir)?;
+
+    let (_, _, uv_bin_name) = uv_download_asset();
+    let app_uv_path = bin_dir.join(uv_bin_name);
+    let has_uv = app_uv_path.is_file()
+        || crate::youtube::new_tool_command(Some(app_data_dir), "uv")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+    if !has_uv {
+        emit_setup_progress(app, "uv-download", 10, "Downloading uv package manager...");
+        let (url, archive_name, bin_name) = uv_download_asset();
+        let archive_path = bin_dir.join(archive_name);
+        let extract_dir = bin_dir.join(".uv-extract");
+        if extract_dir.exists() {
+            let _ = std::fs::remove_dir_all(&extract_dir);
+        }
+        std::fs::create_dir_all(&extract_dir)?;
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            .user_agent("Kordora/0.1 (https://github.com/SayMaven/kordora)")
+            .build()
+            .map_err(|e| KordoraError::InvalidInput(format!("HTTP client error: {e}")))?;
+
+        let resp = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| KordoraError::InvalidInput(format!("Gagal mengunduh uv: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(KordoraError::InvalidInput(format!(
+                "Gagal mengunduh uv (HTTP {})",
+                resp.status()
+            )));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| KordoraError::InvalidInput(format!("Gagal membaca unduhan uv: {e}")))?;
+        std::fs::write(&archive_path, &bytes)?;
+
+        emit_setup_progress(app, "uv-extract", 25, "Extracting uv binary...");
+        let tar_ok = new_command("tar")
+            .args([
+                "-xf",
+                &archive_path.to_string_lossy(),
+                "-C",
+                &extract_dir.to_string_lossy(),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+        #[cfg(target_os = "windows")]
+        if !tar_ok {
+            let ps_script = format!(
+                "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+                archive_path.to_string_lossy().replace('\'', "''"),
+                extract_dir.to_string_lossy().replace('\'', "''")
+            );
+            let ps_ok = new_command("powershell")
+                .args(["-NoProfile", "-Command", &ps_script])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !ps_ok {
+                let _ = std::fs::remove_file(&archive_path);
+                let _ = std::fs::remove_dir_all(&extract_dir);
+                return Err(KordoraError::InvalidInput(
+                    "Gagal mengekstrak arsip uv.".to_string(),
+                ));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        if !tar_ok {
+            let _ = std::fs::remove_file(&archive_path);
+            let _ = std::fs::remove_dir_all(&extract_dir);
+            return Err(KordoraError::InvalidInput(
+                "Gagal mengekstrak arsip uv dengan tar.".to_string(),
+            ));
+        }
+
+        let extracted_uv = find_file_recursive(&extract_dir, bin_name).ok_or_else(|| {
+            KordoraError::InvalidInput("Binary uv tidak ditemukan di dalam arsip.".to_string())
+        })?;
+        if app_uv_path.exists() {
+            let _ = std::fs::remove_file(&app_uv_path);
+        }
+        std::fs::rename(&extracted_uv, &app_uv_path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&app_uv_path, std::fs::Permissions::from_mode(0o755));
+        }
+        let _ = std::fs::remove_file(&archive_path);
+        let _ = std::fs::remove_dir_all(&extract_dir);
+    }
+
+    let venv_dir = app_data_dir.join("venv");
+    #[cfg(target_os = "windows")]
+    let venv_python = venv_dir.join("Scripts").join("python.exe");
+    #[cfg(not(target_os = "windows"))]
+    let venv_python = venv_dir.join("bin").join("python");
+
+    if !venv_python.is_file() {
+        emit_setup_progress(
+            app,
+            "python-install",
+            40,
+            "Installing Python 3.11 runtime via uv...",
+        );
+        let out = crate::youtube::new_tool_command(Some(app_data_dir), "uv")
+            .args([
+                "venv",
+                &venv_dir.to_string_lossy(),
+                "--python",
+                "3.11",
+                "--seed",
+            ])
+            .output()
+            .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan uv venv: {e}")))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(KordoraError::InvalidInput(format!(
+                "uv venv gagal: {}",
+                err.trim()
+            )));
+        }
+    }
+
+    emit_setup_progress(
+        app,
+        "libs-install",
+        65,
+        "Installing Python AI libraries (numpy, torch, transformers, demucs, stable-ts, onnxruntime, librosa)...",
+    );
+    let pip_out = crate::youtube::new_tool_command(Some(app_data_dir), "uv")
+        .args([
+            "pip",
+            "install",
+            "--python",
+            &venv_python.to_string_lossy(),
+            "numpy",
+            "torch",
+            "transformers",
+            "demucs",
+            "stable-ts",
+            "onnxruntime",
+            "librosa",
+        ])
+        .output()
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan uv pip install: {e}")))?;
+    if !pip_out.status.success() {
+        let err = String::from_utf8_lossy(&pip_out.stderr);
+        return Err(KordoraError::InvalidInput(format!(
+            "uv pip install gagal: {}",
+            err.trim()
+        )));
+    }
+
+    emit_setup_progress(app, "done", 100, "Python & AI runtime ready.");
+    Ok(crate::youtube::check_media_tools(Some(app_data_dir)))
 }
 
 #[cfg(test)]

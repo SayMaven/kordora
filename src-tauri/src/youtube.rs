@@ -26,6 +26,11 @@ pub struct MediaToolStatus {
     pub ffmpeg: bool,
     pub yt_dlp_version: String,
     pub yt_dlp_source: String,
+    pub python: bool,
+    pub python_version: String,
+    pub python_source: String,
+    pub ai_libs_ready: bool,
+    pub uv: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,9 +135,40 @@ fn local_tool_path(app_data_dir: Option<&Path>, tool: &str) -> Option<PathBuf> {
     }
 }
 
+pub(crate) fn extra_system_bin_dirs() -> Vec<PathBuf> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut dirs = vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/home/linuxbrew/.linuxbrew/bin"),
+        ];
+        if let Some(home) = std::env::var_os("HOME") {
+            let home_path = PathBuf::from(home);
+            dirs.push(home_path.join(".local").join("bin"));
+            dirs.push(home_path.join(".cargo").join("bin"));
+        }
+        dirs.into_iter().filter(|p| p.is_dir()).collect()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Vec::new()
+    }
+}
+
 pub fn resolve_tool_executable(app_data_dir: Option<&Path>, tool: &str) -> (String, &'static str) {
     if let Some(local) = local_tool_path(app_data_dir, tool) {
         return (local.to_string_lossy().to_string(), "app");
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        for dir in extra_system_bin_dirs() {
+            let candidate = dir.join(tool);
+            if candidate.is_file() {
+                return (candidate.to_string_lossy().to_string(), "system");
+            }
+        }
     }
     (tool.to_string(), "system")
 }
@@ -140,16 +176,21 @@ pub fn resolve_tool_executable(app_data_dir: Option<&Path>, tool: &str) -> (Stri
 pub(crate) fn new_tool_command(app_data_dir: Option<&Path>, tool: &str) -> Command {
     let (exe, _) = resolve_tool_executable(app_data_dir, tool);
     let mut cmd = new_command(&exe);
+    let current_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = std::env::split_paths(&current_path).collect::<Vec<_>>();
     if let Some(dir) = app_data_dir {
         let bin_dir = dir.join("bin");
         if bin_dir.exists() {
-            let current_path = std::env::var_os("PATH").unwrap_or_default();
-            let mut paths = std::env::split_paths(&current_path).collect::<Vec<_>>();
             paths.insert(0, bin_dir);
-            if let Ok(joined) = std::env::join_paths(paths) {
-                cmd.env("PATH", joined);
-            }
         }
+    }
+    for extra in extra_system_bin_dirs() {
+        if !paths.contains(&extra) {
+            paths.push(extra);
+        }
+    }
+    if let Ok(joined) = std::env::join_paths(paths) {
+        cmd.env("PATH", joined);
     }
     cmd
 }
@@ -176,11 +217,18 @@ pub fn check_media_tools(app_data_dir: Option<&Path>) -> MediaToolStatus {
         .map(|s| s.success())
         .unwrap_or(false);
 
+    let py = crate::analyzer::inspect_python_status(app_data_dir);
+
     MediaToolStatus {
         yt_dlp,
         ffmpeg,
         yt_dlp_version,
         yt_dlp_source,
+        python: py.python,
+        python_version: py.python_version,
+        python_source: py.python_source,
+        ai_libs_ready: py.ai_libs_ready,
+        uv: py.uv,
     }
 }
 
@@ -188,7 +236,12 @@ pub async fn download_yt_dlp(app_data_dir: &Path) -> KordoraResult<MediaToolStat
     let bin_dir = app_data_dir.join("bin");
     std::fs::create_dir_all(&bin_dir)?;
 
-    #[cfg(target_os = "windows")]
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    let (url, filename) = (
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_arm64.exe",
+        "yt-dlp.exe",
+    );
+    #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
     let (url, filename) = (
         "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
         "yt-dlp.exe",
@@ -198,9 +251,14 @@ pub async fn download_yt_dlp(app_data_dir: &Path) -> KordoraResult<MediaToolStat
         "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
         "yt-dlp",
     );
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), target_arch = "aarch64"))]
     let (url, filename) = (
-        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp",
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64",
+        "yt-dlp",
+    );
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_arch = "aarch64")))]
+    let (url, filename) = (
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux",
         "yt-dlp",
     );
 
