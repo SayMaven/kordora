@@ -45,6 +45,7 @@
         "upgradeCode": "06272df2-3399-4353-9b3c-fdb439b0e91e"
       },
       "nsis": {
+        "installerIcon": "icons/icon.ico",
         "installMode": "currentUser"
       }
     },
