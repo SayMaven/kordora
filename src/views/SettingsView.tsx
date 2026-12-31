@@ -354,7 +354,7 @@ export function SettingsView({
 
   const handleDownloadRomanizationDict = async () => {
     setBusyKey('dl:unidic');
-    setDownloadProgress({ percent: 5, message: 'Preparing UniDic download...' });
+    setDownloadProgress({ percent: 5, message: 'Preparing IPADIC + UniDic download...' });
     setErrorMsg(null);
     const unlisten = await kordoraApi.listenRomanizationDownloadProgress((evt) => {
       setDownloadProgress({ percent: evt.percent, message: evt.message });
@@ -1113,11 +1113,11 @@ export function SettingsView({
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          Romanization Dictionary (UniDic)
+                          Romanization Dictionary (IPADIC + UniDic)
                           {romaDict?.installed ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                               <CheckCircle2 size={11} />
-                              Installed · {romaDict.entryCount.toLocaleString()} entries
+                              Installed · {(romaDict.sizeBytes / (1024 * 1024)).toFixed(1)} MB
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
@@ -1126,8 +1126,7 @@ export function SettingsView({
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Optional kanji readings for offline Japanese romanization. Japanese Kana
-                          &amp; Korean Hangul work offline without any download.
+                          Full Japanese morphological analyzer (IPADIC, ~10.5 MB zip) plus UniDic rare-kanji supplement (~0.6 MB). Japanese Kana &amp; Korean Hangul work offline without any download.
                         </span>
                         {busyKey === 'dl:unidic' && downloadProgress && (
                           <>
