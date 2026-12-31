@@ -295,8 +295,12 @@ fn extract_zip_archive(archive_path: &Path, extract_dir: &Path) -> KordoraResult
         .map(|s| s.success())
         .unwrap_or(false);
 
+    if tar_ok {
+        return Ok(());
+    }
+
     #[cfg(target_os = "windows")]
-    if !tar_ok {
+    {
         let ps_script = format!(
             "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
             archive_path.to_string_lossy().replace('\'', "''"),
@@ -309,20 +313,54 @@ fn extract_zip_archive(archive_path: &Path, extract_dir: &Path) -> KordoraResult
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
-        if !ps_ok {
-            return Err(KordoraError::InvalidInput(
-                "Gagal mengekstrak arsip kamus IPADIC.".to_string(),
-            ));
+        if ps_ok {
+            return Ok(());
         }
-        return Ok(());
+        Err(KordoraError::InvalidInput(
+            "Gagal mengekstrak arsip kamus IPADIC.".to_string(),
+        ))
     }
     #[cfg(not(target_os = "windows"))]
-    if !tar_ok {
-        return Err(KordoraError::InvalidInput(
-            "Gagal mengekstrak arsip kamus IPADIC dengan tar.".to_string(),
-        ));
+    {
+        // GNU tar on Linux cannot extract .zip archives; fall back to unzip, then python3 -m zipfile.
+        let unzip_ok = new_command("unzip")
+            .args([
+                "-oq",
+                &archive_path.to_string_lossy(),
+                "-d",
+                &extract_dir.to_string_lossy(),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if unzip_ok {
+            return Ok(());
+        }
+
+        let py_ok = new_command("python3")
+            .args([
+                "-m",
+                "zipfile",
+                "-e",
+                &archive_path.to_string_lossy(),
+                &extract_dir.to_string_lossy(),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if py_ok {
+            return Ok(());
+        }
+
+        Err(KordoraError::InvalidInput(
+            "Gagal mengekstrak arsip kamus IPADIC. Pasang 'unzip' atau 'python3' lalu coba lagi."
+                .to_string(),
+        ))
     }
-    Ok(())
 }
 
 fn find_ipadic_root(extract_dir: &Path) -> Option<PathBuf> {

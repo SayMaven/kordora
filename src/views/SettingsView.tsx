@@ -248,6 +248,13 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function joinChildPath(base: string, child: string): string {
+  const isWin = /^[A-Za-z]:\\/.test(base) || base.includes('\\');
+  const sep = isWin ? '\\' : '/';
+  const cleaned = base.replace(/[\\/]+$/, '');
+  return `${cleaned}${sep}${child}`;
+}
+
 export function SettingsView({
   theme,
   onToggleTheme,
@@ -1279,7 +1286,10 @@ export function SettingsView({
                     </div>
 
                     <div className={styles.rowList}>
-                      {showStorageMedia && (
+                      {showStorageMedia && (() => {
+                        const isWinPath = /^[A-Za-z]:\\/.test(cacheInfo.appDataDir) || cacheInfo.appDataDir.includes('\\');
+                        const defaultMediaDir = joinChildPath(cacheInfo.appDataDir, 'media');
+                        return (
                         <div className={styles.settingRowStack}>
                           <div className={styles.settingInfo}>
                             <span className={styles.settingLabel}>Media &amp; Stem Location</span>
@@ -1292,7 +1302,7 @@ export function SettingsView({
                               className={styles.input}
                               value={mediaPathInput}
                               onChange={(e) => setMediaPathInput(e.target.value)}
-                              placeholder="D:\\Kordora\\media"
+                              placeholder={isWinPath ? 'D:\\Kordora\\media' : '~/Kordora/media'}
                             />
                             <button
                               type="button"
@@ -1311,35 +1321,43 @@ export function SettingsView({
                             </button>
                           </div>
                           <div className={styles.btnRow}>
+                            {isWinPath && (
+                              <>
+                                <button
+                                  type="button"
+                                  className={`${styles.btn} ${styles.btnSm}`}
+                                  disabled={busyKey !== null}
+                                  onClick={() => void handleMigrateMedia('D:\\Kordora\\media')}
+                                >
+                                  Drive D
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`${styles.btn} ${styles.btnSm}`}
+                                  disabled={busyKey !== null}
+                                  onClick={() => void handleMigrateMedia('E:\\Kordora\\media')}
+                                >
+                                  Drive E
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               className={`${styles.btn} ${styles.btnSm}`}
                               disabled={busyKey !== null}
-                              onClick={() => void handleMigrateMedia('D:\\Kordora\\media')}
-                            >
-                              Drive D
-                            </button>
-                            <button
-                              type="button"
-                              className={`${styles.btn} ${styles.btnSm}`}
-                              disabled={busyKey !== null}
-                              onClick={() => void handleMigrateMedia('E:\\Kordora\\media')}
-                            >
-                              Drive E
-                            </button>
-                            <button
-                              type="button"
-                              className={`${styles.btn} ${styles.btnSm}`}
-                              disabled={busyKey !== null}
-                              onClick={() => void handleMigrateMedia(`${cacheInfo.appDataDir}\\media`)}
+                              onClick={() => void handleMigrateMedia(defaultMediaDir)}
                             >
                               Default AppData
                             </button>
                           </div>
                         </div>
-                      )}
+                        );
+                      })()}
 
-                      {showStorageModels && (
+                      {showStorageModels && (() => {
+                        const isWinPath = /^[A-Za-z]:\\/.test(cacheInfo.appDataDir) || cacheInfo.appDataDir.includes('\\');
+                        const defaultModelsDir = joinChildPath(cacheInfo.appDataDir, 'models');
+                        return (
                         <div className={styles.settingRowStack}>
                           <div className={styles.settingInfo}>
                             <span className={styles.settingLabel}>AI Model Location</span>
@@ -1352,7 +1370,7 @@ export function SettingsView({
                               className={styles.input}
                               value={cachePathInput}
                               onChange={(e) => setCachePathInput(e.target.value)}
-                              placeholder="D:\\Kordora\\models"
+                              placeholder={isWinPath ? 'D:\\Kordora\\models' : '~/Kordora/models'}
                             />
                             <button
                               type="button"
@@ -1371,33 +1389,38 @@ export function SettingsView({
                             </button>
                           </div>
                           <div className={styles.btnRow}>
+                            {isWinPath && (
+                              <>
+                                <button
+                                  type="button"
+                                  className={`${styles.btn} ${styles.btnSm}`}
+                                  disabled={busyKey !== null}
+                                  onClick={() => void handleMigrateCache('D:\\Kordora\\models')}
+                                >
+                                  Drive D
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`${styles.btn} ${styles.btnSm}`}
+                                  disabled={busyKey !== null}
+                                  onClick={() => void handleMigrateCache('E:\\Kordora\\models')}
+                                >
+                                  Drive E
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               className={`${styles.btn} ${styles.btnSm}`}
                               disabled={busyKey !== null}
-                              onClick={() => void handleMigrateCache('D:\\Kordora\\models')}
-                            >
-                              Drive D
-                            </button>
-                            <button
-                              type="button"
-                              className={`${styles.btn} ${styles.btnSm}`}
-                              disabled={busyKey !== null}
-                              onClick={() => void handleMigrateCache('E:\\Kordora\\models')}
-                            >
-                              Drive E
-                            </button>
-                            <button
-                              type="button"
-                              className={`${styles.btn} ${styles.btnSm}`}
-                              disabled={busyKey !== null}
-                              onClick={() => void handleMigrateCache(`${cacheInfo.appDataDir}\\models`)}
+                              onClick={() => void handleMigrateCache(defaultModelsDir)}
                             >
                               Default AppData
                             </button>
                           </div>
                         </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   </section>
                 )}
