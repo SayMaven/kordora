@@ -244,3 +244,112 @@
   flex-direction: column;
   gap: 14px;
 }
+
+.dropdownWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.dropdownTrigger {
+  height: 34px;
+  min-width: 140px;
+  padding: 0 10px 0 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+.dropdownTrigger:hover {
+  background: var(--c-surface-hover);
+}
+
+.dropdownTriggerOpen {
+  border-color: var(--c-accent);
+}
+
+.dropdownTriggerLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dropdownPrefix {
+  color: var(--c-muted);
+  font-weight: 400;
+}
+
+.dropdownChevron {
+  color: var(--c-muted);
+  flex-shrink: 0;
+  transition: transform var(--dur-fast) ease;
+}
+
+.dropdownChevronOpen {
+  transform: rotate(180deg);
+}
+
+.dropdownMenu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 60;
+  min-width: 100%;
+  width: max-content;
+  padding: 4px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-elevated);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dropdownOption {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.dropdownOption:hover {
+  background: var(--c-panel);
+}
+
+.dropdownOptionActive {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+  font-weight: 600;
+}
+
+.dropdownOptionActive:hover {
+  background: var(--c-accent-soft);
+}
+
+.dropdownCheck {
+  color: var(--c-accent);
+  flex-shrink: 0;
+}

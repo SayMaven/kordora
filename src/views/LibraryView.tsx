@@ -9,7 +9,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { Badge, Button, EmptyState, Modal, SegmentedControl } from '../components/ui';
+import { Badge, Button, EmptyState, Modal, SegmentedControl, SelectDropdown } from '../components/ui';
 import {
   kordoraApi,
   type MediaToolStatus,
@@ -95,6 +95,7 @@ export function LibraryView({
   const [localTitle, setLocalTitle] = useState('');
   const [localArtist, setLocalArtist] = useState('');
   const [importingLocal, setImportingLocal] = useState(false);
+  const [importingLocalName, setImportingLocalName] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
   const [ytUrl, setYtUrl] = useState('');
@@ -227,6 +228,7 @@ export function LibraryView({
 
   const handleLocalAudioFile = async (file: File) => {
     setLocalError(null);
+    setImportingLocalName(file.name);
     setImportingLocal(true);
     setImportModalOpen(true);
     setImportTab('local');
@@ -253,6 +255,7 @@ export function LibraryView({
       );
     } finally {
       setImportingLocal(false);
+      setImportingLocalName(null);
     }
   };
 
@@ -378,73 +381,76 @@ export function LibraryView({
         </section>
       )}
 
-      <div className={styles.toolbar}>
-        <div className={styles.searchWrap}>
-          <Search size={15} className={styles.searchIcon} />
-          <input
-            type="search"
-            className={styles.searchInput}
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search songs, artists, or lyrics..."
-            aria-label="Search library"
-          />
-        </div>
+      <div className={styles.stickyControls}>
+        <div className={styles.toolbar}>
+          <div className={styles.searchWrap}>
+            <Search size={15} className={styles.searchIcon} />
+            <input
+              type="search"
+              className={styles.searchInput}
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search songs, artists, or lyrics..."
+              aria-label="Search library"
+            />
+          </div>
 
-        <div className={styles.toolbarActions}>
-          <select
-            className={styles.select}
-            value={sortOrder}
-            onChange={(e) => setSortOrder(e.target.value as SortOrder)}
-            aria-label="Sort songs"
-          >
-            <option value="recent">Sort: Recent</option>
-            <option value="title">Sort: Title A–Z</option>
-            <option value="bpm">Sort: Tempo (BPM)</option>
-          </select>
+          <div className={styles.toolbarActions}>
+            <SelectDropdown
+              ariaLabel="Sort songs"
+              prefix="Sort:"
+              value={sortOrder}
+              onChange={setSortOrder}
+              options={[
+                { value: 'recent', label: 'Recent' },
+                { value: 'title', label: 'Title A–Z' },
+                { value: 'bpm', label: 'Tempo (BPM)' },
+              ]}
+            />
 
-          <SegmentedControl
-            ariaLabel="Library layout"
-            value={viewMode}
-            onChange={setViewMode}
-            options={[
-              { id: 'grid', label: 'Grid', icon: <LayoutGrid size={13} /> },
-              { id: 'list', label: 'List', icon: <List size={13} /> },
-            ]}
-          />
+            <SegmentedControl
+              ariaLabel="Library layout"
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                { id: 'grid', label: 'Grid', icon: <LayoutGrid size={13} /> },
+                { id: 'list', label: 'List', icon: <List size={13} /> },
+              ]}
+            />
 
-          <Button
-            variant="primary"
-            size="md"
-            onClick={() => setImportModalOpen(true)}
-          >
-            <Plus size={15} />
-            Add Song
-          </Button>
-        </div>
-      </div>
-
-      <div className={styles.filterRow}>
-        <div className={styles.chipGroup} role="group" aria-label="Filter by source">
-          {(
-            [
-              { id: 'all', label: 'All Songs' },
-              { id: 'local_audio', label: 'Local Audio' },
-              { id: 'youtube', label: 'YouTube' },
-              { id: 'chordpro', label: 'ChordPro' },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              className={`${styles.filterChip} ${sourceFilter === f.id ? styles.filterChipActive : ''}`}
-              onClick={() => setSourceFilter(f.id)}
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setImportModalOpen(true)}
             >
-              {f.label}
-            </button>
-          ))}
+              <Plus size={15} />
+              Add Song
+            </Button>
+          </div>
         </div>
-        <Badge mono>{filteredSongs.length} songs</Badge>
+
+        <div className={styles.filterRow}>
+          <div className={styles.chipGroup} role="group" aria-label="Filter by source">
+            {(
+              [
+                { id: 'all', label: 'All Songs' },
+                { id: 'local_audio', label: 'Local Audio' },
+                { id: 'youtube', label: 'YouTube' },
+                { id: 'chordpro', label: 'ChordPro' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`${styles.filterChip} ${sourceFilter === f.id ? styles.filterChipActive : ''}`}
+                onClick={() => setSourceFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <Badge mono>{filteredSongs.length} songs</Badge>
+        </div>
       </div>
 
       {loading ? (
@@ -521,6 +527,7 @@ export function LibraryView({
         localArtist={localArtist}
         onChangeLocalArtist={setLocalArtist}
         importingLocal={importingLocal}
+        importingLocalName={importingLocalName}
         localError={localError}
         onLocalAudioFile={(file) => void handleLocalAudioFile(file)}
         ytUrl={ytUrl}
