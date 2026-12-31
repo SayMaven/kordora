@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 
@@ -1061,4 +1061,37 @@ pub fn read_song_thumbnail(
 #[tauri::command]
 pub async fn preview_youtube_info(url: String) -> KordoraResult<youtube::YoutubePreviewInfo> {
     youtube::preview_youtube_info(&url).await
+}
+
+fn model_cache_dir_for(app: &AppHandle) -> KordoraResult<PathBuf> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| KordoraError::InvalidInput(err.to_string()))?;
+    let db = app.state::<Database>();
+    Ok(crate::analyzer::resolve_model_cache_dir(Some(&db), &app_data_dir))
+}
+
+#[tauri::command]
+pub fn check_romanization_dict(app: AppHandle) -> KordoraResult<crate::romanization::RomanizationDictStatus> {
+    let cache_dir = model_cache_dir_for(&app)?;
+    Ok(crate::romanization::dict_status(&cache_dir))
+}
+
+#[tauri::command]
+pub async fn download_romanization_dict(app: AppHandle) -> KordoraResult<crate::romanization::RomanizationDictStatus> {
+    let cache_dir = model_cache_dir_for(&app)?;
+    crate::romanization::download_dict(&app, &cache_dir).await
+}
+
+#[tauri::command]
+pub fn delete_romanization_dict(app: AppHandle) -> KordoraResult<crate::romanization::RomanizationDictStatus> {
+    let cache_dir = model_cache_dir_for(&app)?;
+    crate::romanization::delete_dict(&cache_dir)
+}
+
+#[tauri::command]
+pub fn romanize_lyric_lines(app: AppHandle, lines: Vec<String>) -> KordoraResult<Vec<String>> {
+    let cache_dir = model_cache_dir_for(&app)?;
+    Ok(crate::romanization::romanize_lines(&lines, &cache_dir))
 }

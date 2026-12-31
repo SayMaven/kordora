@@ -4,6 +4,7 @@ mod db;
 mod error;
 mod lyrics;
 mod models;
+mod romanization;
 mod youtube;
 
 use tauri::Manager;
@@ -64,6 +65,10 @@ pub fn run() {
             commands::prepare_instrumental_track,
             commands::read_song_thumbnail,
             commands::preview_youtube_info,
+            commands::check_romanization_dict,
+            commands::download_romanization_dict,
+            commands::delete_romanization_dict,
+            commands::romanize_lyric_lines,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kordora application");
