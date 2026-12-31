@@ -114,6 +114,15 @@ pub async fn download_yt_dlp(app: AppHandle) -> KordoraResult<MediaToolStatus> {
 }
 
 #[tauri::command]
+pub async fn download_ffmpeg(app: AppHandle) -> KordoraResult<MediaToolStatus> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| KordoraError::InvalidInput(e.to_string()))?;
+    youtube::download_ffmpeg(&app, &app_data_dir).await
+}
+
+#[tauri::command]
 pub async fn setup_ai_runtime(app: AppHandle) -> KordoraResult<MediaToolStatus> {
     let app_data_dir = app
         .path()
@@ -520,7 +529,10 @@ pub async fn import_local_audio(
             false,
         ) {
             Ok(analyzed) => analyzed,
-            Err(_) => saved,
+            Err(err) => {
+                eprintln!("[kordora] Local audio post-import analysis failed for {song_id}: {err}");
+                saved
+            }
         };
         Ok(final_record)
     })
