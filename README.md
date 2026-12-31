@@ -28,8 +28,37 @@
 **Kordora** is a desktop workstation built specifically for guitarists and musicians who want one distraction-free place to **learn songs, analyze audio chords, explore fretboards, and practice consistently**—all stored locally on your own computer.
 
 <div align="center">
-  <img src="assets/screenshots/song-studio.png" alt="Kordora Song Studio — synchronized chord diagrams, live chord HUD, capo/transpose, and timeline inspector" width="100%" />
+  <img src="assets/screenshots/song-studio.png" alt="Kordora Song Studio (Light) — synchronized chord diagrams, karaoke sweep, Pinyin romanization, live chord HUD, and Edit inspector" width="100%" />
 </div>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/song-studio-dark.png" alt="Song Studio Dark Mode — Midnight Amp theme, Play tab with Chord & Lyric Offset, and Chord Inspector" /><br />
+      <sub><strong>Song Studio (Midnight Amp)</strong> — Capo, Transpose, Lyric &amp; Chord Offset, and Chord Inspector</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/library.png" alt="Kordora Library — 52-song grid with album art, Continue Practice banner, and filter dropdowns" /><br />
+      <sub><strong>Library</strong> — Album-art grid, full-text search, and custom filters</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/chord-lab.png" alt="Chord & Fret Lab — dynamic voicings across tunings" /><br />
+      <sub><strong>Chord &amp; Fret Lab</strong> — Dynamic voicing solver across 6+ tunings</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/tuner.png" alt="Real-Time Guitar Tuner" /><br />
+      <sub><strong>Real-Time Tuner</strong> — Pitch detection &amp; reference tones</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="assets/screenshots/settings-ai.png" alt="Settings AI & Audio tab — chord engines, Demucs, Whisper, and romanization dictionaries" width="70%" /><br />
+      <sub><strong>Settings (AI &amp; Audio)</strong> — Manage chord engines, Demucs, Whisper, and optional romanization dictionaries</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

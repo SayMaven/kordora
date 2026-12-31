@@ -28,8 +28,37 @@
 **Kordora** adalah aplikasi studio desktop yang dibuat khusus bagi gitaris dan musisi yang menginginkan satu tempat bebas gangguan untuk **mempelajari lagu, menganalisis chord dari audio, mengeksplorasi fretboard, dan berlatih secara konsisten**—dengan seluruh data tersimpan lokal di komputer Anda sendiri.
 
 <div align="center">
-  <img src="assets/screenshots/song-studio.png" alt="Kordora Song Studio — diagram chord tersinkronisasi dengan lirik, live chord HUD, capo/transpose, dan inspektor timeline" width="100%" />
+  <img src="assets/screenshots/song-studio.png" alt="Kordora Song Studio (Terang) — diagram chord tersinkronisasi, karaoke sweep, Pinyin, live chord HUD, dan inspektor Edit" width="100%" />
 </div>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/song-studio-dark.png" alt="Song Studio Mode Gelap — tema Midnight Amp, tab Play dengan Lyric & Chord Offset, serta Chord Inspector" /><br />
+      <sub><strong>Song Studio (Midnight Amp)</strong> — Capo, Transpose, Offset Lirik &amp; Chord, serta Chord Inspector</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/library.png" alt="Kordora Library — grid lagu ber-cover album, banner Continue Practice, dan filter dropdown" /><br />
+      <sub><strong>Library</strong> — Grid cover album, pencarian cepat, dan filter kustom</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/chord-lab.png" alt="Chord & Fret Lab — voicing dinamis lintas tuning" /><br />
+      <sub><strong>Chord &amp; Fret Lab</strong> — Solver voicing dinamis untuk 6+ tuning</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/tuner.png" alt="Real-Time Guitar Tuner" /><br />
+      <sub><strong>Real-Time Tuner</strong> — Deteksi nada &amp; bunyi referensi senar</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="assets/screenshots/settings-ai.png" alt="Settings tab AI & Audio — mesin chord, Demucs, Whisper, dan kamus romanisasi" width="70%" /><br />
+      <sub><strong>Settings (AI &amp; Audio)</strong> — Atur mesin chord, Demucs, Whisper, dan kamus romanisasi opsional</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

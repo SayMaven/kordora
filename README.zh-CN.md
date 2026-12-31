@@ -28,8 +28,37 @@
 **Kordora** 是一款专为吉他手与音乐人打造的桌面工作站，为你提供一个无干扰的一体化环境来**学歌练琴、解析音频和弦、探索指板并持续追踪练习进度**——所有曲库与数据均完全存储在你自己的电脑本地。
 
 <div align="center">
-  <img src="assets/screenshots/song-studio.png" alt="Kordora Song Studio —— 与歌词同步的和弦指法图、实时和弦 HUD、变调夹/移调与时间轴检查器" width="100%" />
+  <img src="assets/screenshots/song-studio.png" alt="Kordora Song Studio（浅色主题）—— 同步和弦图、逐词扫掠、汉语拼音、实时 HUD 与编辑检查器" width="100%" />
 </div>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/song-studio-dark.png" alt="Song Studio 深色主题 —— Midnight Amp、歌词与和弦偏移及和弦检查器" /><br />
+      <sub><strong>Song Studio（Midnight Amp）</strong> — 变调夹、移调、歌词/和弦偏移与和弦检查器</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/library.png" alt="Kordora 曲库 —— 专辑封面网格、继续练习横幅与自定义筛选" /><br />
+      <sub><strong>Library（曲库）</strong> — 专辑封面网格、全文搜索与自定义筛选</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/chord-lab.png" alt="和弦与指板实验室 —— 多调弦动态指法" /><br />
+      <sub><strong>Chord &amp; Fret Lab</strong> — 覆盖 6+ 种调弦的动态指法求解器</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="assets/screenshots/tuner.png" alt="实时吉他调音器" /><br />
+      <sub><strong>Real-Time Tuner</strong> — 实时音高检测与参考音</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="assets/screenshots/settings-ai.png" alt="设置 AI & Audio 标签 —— 和弦引擎、Demucs、Whisper 与注音词典" width="70%" /><br />
+      <sub><strong>Settings（AI &amp; Audio）</strong> — 管理 AI 引擎、Demucs、Whisper 与可选词典</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
