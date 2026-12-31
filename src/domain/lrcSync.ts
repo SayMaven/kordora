@@ -2,6 +2,8 @@ import type {
   SongLineToken,
   SongSection,
   SongSectionLine,
+  TimedLyricLine,
+  TimedLyricPart,
   TimelineChordEvent,
 } from './types';
 
@@ -395,5 +397,445 @@ export function pairLyricsWithTimeline(
     sections.push(buildInstrumentalSection('Outro', outroChords));
   }
 
+  return sections;
+}
+
+const PART_SNAP_TOLERANCE_SEC = Math.max(
+  LINE_LEAD_TOLERANCE_SEC,
+  LINE_TAIL_TOLERANCE_SEC,
+  DOWNBEAT_RING_LEAD_SEC,
+);
+
+interface ShiftedPart {
+  startSec: number;
+  endSec: number;
+  text: string;
+  bg: boolean;
+}
+
+interface ShiftedTimedLine {
+  text: string;
+  romanization?: string;
+  section: string | null;
+  instrumental: boolean;
+  startSec: number;
+  endSec: number;
+  parts: ShiftedPart[];
+  wordTimed: boolean;
+}
+
+type TimedSyncBlock =
+  | { kind: 'lyric'; start: number; section: string | null; line: SongSectionLine }
+  | { kind: 'inst'; start: number; name: string; chords: TimelineChordEvent[] }
+  | { kind: 'break'; start: number };
+
+function toShiftedSec(ms: number, offsetSec: number): number {
+  return Math.max(0, Number((ms / 1000 + offsetSec).toFixed(3)));
+}
+
+function shiftInterval(
+  startMs: number,
+  durMs: number,
+  offsetSec: number,
+): { startSec: number; endSec: number } {
+  const startSec = toShiftedSec(startMs, offsetSec);
+  const endRaw = Number(((startMs + Math.max(0, durMs)) / 1000 + offsetSec).toFixed(3));
+  return { startSec, endSec: Math.max(startSec, endRaw) };
+}
+
+function sectionKey(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeRomanization(value: string | null | undefined): string | undefined {
+  if (value == null) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function hasWordTiming(parts: readonly TimedLyricPart[]): boolean {
+  return parts.some((part) => part.durMs > 0);
+}
+
+function withRomanization(
+  line: SongSectionLine,
+  romanization: string | null | undefined,
+): SongSectionLine {
+  const normalized = normalizeRomanization(romanization);
+  if (!normalized) return line;
+  return { ...line, romanization: normalized };
+}
+
+/**
+ * Active part is the syllable sounding at `evtStart`.
+ * Between parts, or on a lead-in, snap to the nearest part start within tolerance.
+ * A chord already claimed by this line still lands on the nearest part so it is not dropped.
+ * Background parts lose to a foreground part that also contains the hit.
+ */
+function findActivePartIndex(parts: readonly ShiftedPart[], evtStart: number): number {
+  let active = -1;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.endSec <= part.startSec) continue;
+    if (evtStart < part.startSec || evtStart >= part.endSec) continue;
+    if (active < 0 || !part.bg || parts[active].bg) active = i;
+  }
+  if (active >= 0) return active;
+
+  let best = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < parts.length; i++) {
+    const dist = Math.abs(evtStart - parts[i].startSec);
+    if (dist > PART_SNAP_TOLERANCE_SEC + 1e-9) continue;
+    const closer = dist < bestDist - 1e-9;
+    const tiePreferLater =
+      Math.abs(dist - bestDist) <= 1e-9 && evtStart <= parts[i].startSec;
+    const tiePreferForeground =
+      Math.abs(dist - bestDist) <= 1e-9 && !parts[i].bg && parts[best]?.bg === true;
+    if (best < 0 || closer || tiePreferLater || tiePreferForeground) {
+      best = i;
+      bestDist = dist;
+    }
+  }
+  if (best >= 0) return best;
+
+  for (let i = 0; i < parts.length; i++) {
+    const dist = Math.abs(evtStart - parts[i].startSec);
+    if (best < 0 || dist < bestDist) {
+      best = i;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function buildTokensFromParts(
+  parts: readonly ShiftedPart[],
+  chords: readonly TimelineChordEvent[],
+  fallbackText: string,
+): SongLineToken[] {
+  if (parts.length === 0) {
+    return chords.length > 0
+      ? chords.map((evt) => ({
+          chord: evt.chord,
+          lyric: '',
+          start: evt.start,
+          end: evt.end,
+        }))
+      : [{ lyric: fallbackText }];
+  }
+
+  const partChords: TimelineChordEvent[][] = parts.map(() => []);
+  const ordered = [...chords].sort((a, b) => a.start - b.start || a.end - b.end);
+  for (const evt of ordered) {
+    const idx = findActivePartIndex(parts, evt.start);
+    if (idx < 0) continue;
+    partChords[idx].push(evt);
+  }
+
+  const tokens: SongLineToken[] = [];
+  let i = 0;
+  while (i < parts.length) {
+    if (partChords[i].length === 0) {
+      let lyric = '';
+      while (i < parts.length && partChords[i].length === 0) {
+        lyric += parts[i].text;
+        i++;
+      }
+      if (lyric) tokens.push({ lyric });
+      continue;
+    }
+
+    let j = i + 1;
+    while (j < parts.length && partChords[j].length === 0) j++;
+    const lyric = parts.slice(i, j).map((part) => part.text).join('');
+    const events = partChords[i];
+    tokens.push({
+      chord: events[0].chord,
+      lyric,
+      start: events[0].start,
+      end: events[0].end,
+    });
+    for (let k = 1; k < events.length; k++) {
+      tokens.push({
+        chord: events[k].chord,
+        lyric: '',
+        start: events[k].start,
+        end: events[k].end,
+      });
+    }
+    i = j;
+  }
+
+  if (tokens.length === 0) return [{ lyric: fallbackText }];
+  return tokens;
+}
+
+function lyricMatchUpper(
+  line: ShiftedTimedLine,
+  next: ShiftedTimedLine | undefined,
+  timelineEnd: number,
+): number {
+  const vocalEnd = line.endSec > line.startSec + 0.02
+    ? line.endSec
+    : line.startSec + estimateVocalCapSec(line.text);
+
+  if (!next) {
+    const rawNext = timelineEnd > line.startSec ? timelineEnd : line.startSec + 6;
+    if (line.endSec > line.startSec + 0.02) return line.endSec + 1e-3;
+    return Math.min(rawNext, vocalEnd) + 1e-3;
+  }
+
+  if (next.instrumental) return next.startSec;
+
+  const gap = next.startSec - line.startSec;
+  if (gap > INTERLUDE_GAP_THRESHOLD_SEC && next.startSec - vocalEnd > 2) {
+    return vocalEnd + 1e-3;
+  }
+  return next.startSec - LINE_TAIL_TOLERANCE_SEC;
+}
+
+function takeChords(
+  timeline: readonly TimelineChordEvent[],
+  used: Set<number>,
+  include: (evt: TimelineChordEvent) => boolean,
+): TimelineChordEvent[] {
+  const chords: TimelineChordEvent[] = [];
+  timeline.forEach((evt, idx) => {
+    if (used.has(idx) || !include(evt)) return;
+    used.add(idx);
+    chords.push(evt);
+  });
+  return chords;
+}
+
+function instrumentalName(
+  line: ShiftedTimedLine,
+  hasLyricBefore: boolean,
+  hasLyricAfter: boolean,
+): string {
+  return line.section ?? (!hasLyricBefore ? 'Intro' : !hasLyricAfter ? 'Outro' : 'Interlude');
+}
+
+function clusterUnusedChords(
+  unused: readonly TimelineChordEvent[],
+  boundaries: readonly number[],
+  firstLyricStart: number | undefined,
+  lastLyricEnd: number | undefined,
+): Array<{ start: number; name: string; chords: TimelineChordEvent[] }> {
+  if (unused.length === 0) return [];
+  const groups: TimelineChordEvent[][] = [];
+  let current: TimelineChordEvent[] = [];
+  for (const evt of unused) {
+    if (current.length > 0) {
+      const prevStart = current[current.length - 1].start;
+      const split = boundaries.some((boundary) => boundary > prevStart && boundary <= evt.start);
+      if (split) {
+        groups.push(current);
+        current = [];
+      }
+    }
+    current.push(evt);
+  }
+  if (current.length > 0) groups.push(current);
+
+  return groups.map((chords) => {
+    const start = chords[0].start;
+    let name = 'Interlude';
+    if (firstLyricStart === undefined || start < firstLyricStart) name = 'Intro';
+    else if (lastLyricEnd !== undefined && start >= lastLyricEnd - LINE_TAIL_TOLERANCE_SEC) {
+      name = 'Outro';
+    }
+    return { start, name, chords };
+  });
+}
+
+function appendLyricBlock(
+  sections: SongSection[],
+  state: { sectionNum: number; current: { name: string; named: boolean; lines: SongSectionLine[] } | null },
+  block: Extract<TimedSyncBlock, { kind: 'lyric' }>,
+): void {
+  const named = block.section;
+  const current = state.current;
+  const sameNamed = named !== null && current?.named === true && current.name === named;
+  const sameUnlabeled = named === null && current?.named === false;
+  if (!sameNamed && !sameUnlabeled) {
+    if (current) {
+      sections.push({
+        name: current.name,
+        instrumental: false,
+        lines: current.lines,
+      });
+    }
+    state.current = {
+      name: named ?? `Section ${state.sectionNum++}`,
+      named: named !== null,
+      lines: [block.line],
+    };
+    return;
+  }
+  current!.lines.push(block.line);
+}
+
+/**
+ * Sync word/syllable-timed lyrics onto a chord timeline.
+ * Chords are placed on the active part (`partStart <= t < partEnd`), not by charWeight.
+ * Lines with no positive part duration fall back to `buildTokensForLine`.
+ */
+export function syncTimedLyricsWithTimeline(
+  lines: readonly TimedLyricLine[],
+  timeline: readonly TimelineChordEvent[],
+  offsetMs = 0,
+): SongSection[] {
+  if (lines.length === 0) return [];
+
+  const offsetSec = offsetMs / 1000;
+  const shifted: ShiftedTimedLine[] = lines.map((line) => {
+    const span = shiftInterval(line.startMs, line.durMs, offsetSec);
+    const parts = (line.parts ?? []).map((part) => {
+      const partSpan = shiftInterval(part.startMs, part.durMs, offsetSec);
+      return {
+        ...partSpan,
+        text: part.text,
+        bg: part.bg === true,
+      };
+    });
+    const wordTimed = line.instrumental !== true && hasWordTiming(line.parts ?? []);
+    const startSec = wordTimed
+      ? parts.reduce((min, part) => Math.min(min, part.startSec), span.startSec)
+      : span.startSec;
+    const endSec = wordTimed
+      ? parts.reduce((max, part) => Math.max(max, part.endSec), span.endSec)
+      : span.endSec;
+    return {
+      text: line.text,
+      romanization: normalizeRomanization(line.romanization),
+      section: sectionKey(line.section),
+      instrumental: line.instrumental === true,
+      startSec,
+      endSec,
+      parts,
+      wordTimed,
+    };
+  });
+  shifted.sort((a, b) => a.startSec - b.startSec);
+
+  const timelineEnd = timeline.length > 0 ? timeline[timeline.length - 1].end : 0;
+  const used = new Set<number>();
+  const lyricChords = new Map<ShiftedTimedLine, TimelineChordEvent[]>();
+
+  shifted.forEach((line, index) => {
+    if (line.instrumental) return;
+    const next = shifted[index + 1];
+    const upper = lyricMatchUpper(line, next, timelineEnd);
+    lyricChords.set(
+      line,
+      takeChords(timeline, used, (evt) => isChordAtLineStart(evt, line.startSec) && evt.start < upper),
+    );
+  });
+
+  const instChords = new Map<ShiftedTimedLine, TimelineChordEvent[]>();
+  const lyricLines = shifted.filter((line) => !line.instrumental);
+  shifted.forEach((line) => {
+    if (!line.instrumental) return;
+    const nextLyric = lyricLines.find((candidate) => candidate.startSec >= line.endSec - 1e-3);
+    instChords.set(
+      line,
+      takeChords(timeline, used, (evt) => {
+        if (line.endSec <= line.startSec) return false;
+        if (evt.start < line.startSec || evt.start >= line.endSec) return false;
+        if (
+          nextLyric &&
+          evt.start >= nextLyric.startSec - LINE_LEAD_TOLERANCE_SEC &&
+          isChordAtLineStart(evt, nextLyric.startSec)
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    );
+  });
+
+  const firstLyric = lyricLines[0];
+  const lastLyric = lyricLines[lyricLines.length - 1];
+  const boundaries = shifted.map((line) => line.startSec);
+  const unused = timeline.filter((_, idx) => !used.has(idx));
+  const clusters = clusterUnusedChords(
+    unused,
+    boundaries,
+    firstLyric?.startSec,
+    lastLyric?.endSec,
+  );
+
+  const blocks: TimedSyncBlock[] = [];
+  for (const cluster of clusters) {
+    blocks.push({ kind: 'inst', start: cluster.start, name: cluster.name, chords: cluster.chords });
+  }
+  for (const line of shifted) {
+    if (line.instrumental) {
+      const chords = instChords.get(line) ?? [];
+      // No chords in the window: skip emitting a section, but keep the boundary.
+      if (chords.length === 0) {
+        blocks.push({ kind: 'break', start: line.startSec });
+        continue;
+      }
+      const hasLyricBefore = lyricLines.some((lyric) => lyric.startSec < line.startSec);
+      const hasLyricAfter = lyricLines.some((lyric) => lyric.startSec >= line.endSec - 1e-3);
+      blocks.push({
+        kind: 'inst',
+        start: line.startSec,
+        name: instrumentalName(line, hasLyricBefore, hasLyricAfter),
+        chords,
+      });
+      continue;
+    }
+
+    const chords = lyricChords.get(line) ?? [];
+    const tokenLineEnd = line.endSec > line.startSec ? line.endSec : line.startSec + estimateVocalCapSec(line.text);
+    const tokens = line.wordTimed
+      ? buildTokensFromParts(line.parts, chords, line.text)
+      : buildTokensForLine(line.text, line.startSec, tokenLineEnd, chords);
+    blocks.push({
+      kind: 'lyric',
+      start: line.startSec,
+      section: line.section,
+      line: withRomanization(
+        { start: line.startSec, tokens },
+        line.romanization,
+      ),
+    });
+  }
+
+  blocks.sort((a, b) => a.start - b.start || (a.kind === 'lyric' ? 1 : 0) - (b.kind === 'lyric' ? 1 : 0));
+
+  const sections: SongSection[] = [];
+  const state = {
+    sectionNum: 1,
+    current: null as { name: string; named: boolean; lines: SongSectionLine[] } | null,
+  };
+  for (const block of blocks) {
+    if (block.kind !== 'lyric') {
+      if (state.current) {
+        sections.push({
+          name: state.current.name,
+          instrumental: false,
+          lines: state.current.lines,
+        });
+        state.current = null;
+      }
+      if (block.kind === 'inst') sections.push(buildInstrumentalSection(block.name, block.chords));
+      continue;
+    }
+    appendLyricBlock(sections, state, block);
+  }
+  if (state.current) {
+    sections.push({
+      name: state.current.name,
+      instrumental: false,
+      lines: state.current.lines,
+    });
+  }
   return sections;
 }

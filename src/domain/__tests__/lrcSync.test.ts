@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { pairLyricsWithTimeline, parseLrc } from '../lrcSync';
-import type { TimelineChordEvent } from '../types';
+import { pairLyricsWithTimeline, parseLrc, syncTimedLyricsWithTimeline } from '../lrcSync';
+import type { KordoraSongMeta, TimedLyricLine, TimelineChordEvent } from '../types';
 
 const SAMPLE_LRC = `[ar: 高橋優]
 [ti: 福笑い]
@@ -159,5 +159,290 @@ describe('LRC Parser & Chord-Timeline Pairing', () => {
       'A',
       'E',
     ]);
+  });
+});
+
+function evt(start: number, end: number, chord: string): TimelineChordEvent {
+  return { start, end, chord, beat: 1, confidence: 1 };
+}
+
+describe('syncTimedLyricsWithTimeline', () => {
+  it('places a chord on the active word during a melisma, not the charWeight midpoint', () => {
+    // "Go" is held for 3.5s; the long word lasts 0.2s. A chord at 1.0s is on "Go",
+    // while charWeight (~27% of the glyphs) would land on "supercalifragilistic".
+    const line: TimedLyricLine = {
+      startMs: 0,
+      durMs: 3700,
+      text: 'Go supercalifragilistic',
+      romanization: 'goo',
+      section: 'Verse',
+      parts: [
+        { startMs: 0, durMs: 3500, text: 'Go ' },
+        { startMs: 3500, durMs: 200, text: 'supercalifragilistic' },
+      ],
+    };
+    const sections = syncTimedLyricsWithTimeline(
+      [line],
+      [evt(1.0, 3.4, 'Em'), evt(3.55, 3.7, 'C')],
+    );
+
+    expect(sections).toHaveLength(1);
+    expect(sections[0].name).toBe('Verse');
+    expect(sections[0].lines[0].romanization).toBe('goo');
+    expect(sections[0].lines[0].tokens).toEqual([
+      { chord: 'Em', lyric: 'Go ', start: 1.0, end: 3.4 },
+      { chord: 'C', lyric: 'supercalifragilistic', start: 3.55, end: 3.7 },
+    ]);
+    expect(sections[0].lines[0].tokens.map((t) => t.lyric).join('')).toBe(
+      'Go supercalifragilistic',
+    );
+  });
+
+  it('snaps a chord between parts to the nearest part start', () => {
+    const sections = syncTimedLyricsWithTimeline(
+      [
+        {
+          startMs: 0,
+          durMs: 2200,
+          text: 'one two',
+          parts: [
+            { startMs: 0, durMs: 1000, text: 'one ' },
+            { startMs: 1300, durMs: 900, text: 'two' },
+          ],
+        },
+      ],
+      [evt(1.12, 1.8, 'G')],
+    );
+    const tokens = sections[0].lines[0].tokens;
+    expect(tokens.find((t) => t.chord === 'G')?.lyric.startsWith('two')).toBe(true);
+    expect(tokens.map((t) => t.lyric).join('')).toBe('one two');
+  });
+
+  it('preserves a non-empty romanization and omits blank values', () => {
+    const sections = syncTimedLyricsWithTimeline(
+      [
+        {
+          startMs: 0,
+          durMs: 1000,
+          text: 'あなた',
+          romanization: '  anata  ',
+          section: 'Verse',
+          parts: [{ startMs: 0, durMs: 1000, text: 'あなた' }],
+        },
+        {
+          startMs: 1200,
+          durMs: 1000,
+          text: 'が',
+          romanization: '   ',
+          section: 'Verse',
+          parts: [{ startMs: 1200, durMs: 1000, text: 'が' }],
+        },
+        {
+          startMs: 2400,
+          durMs: 1000,
+          text: '笑う',
+          romanization: null,
+          section: 'Verse',
+          parts: [{ startMs: 2400, durMs: 1000, text: '笑う' }],
+        },
+      ],
+      [evt(0.1, 0.9, 'C'), evt(1.3, 2.0, 'G'), evt(2.5, 3.2, 'Am')],
+    );
+
+    expect(sections).toHaveLength(1);
+    expect(sections[0].lines[0].romanization).toBe('anata');
+    expect(sections[0].lines[1].romanization).toBeUndefined();
+    expect(sections[0].lines[2].romanization).toBeUndefined();
+    expect(sections[0].lines.map((l) => l.tokens.map((t) => t.lyric).join(''))).toEqual([
+      'あなた',
+      'が',
+      '笑う',
+    ]);
+  });
+
+  it('groups consecutive section labels and restarts when the label changes', () => {
+    const mk = (startMs: number, text: string, section: string): TimedLyricLine => ({
+      startMs,
+      durMs: 1000,
+      text,
+      section,
+      parts: [{ startMs, durMs: 1000, text }],
+    });
+    const sections = syncTimedLyricsWithTimeline(
+      [
+        mk(0, 'one', 'Verse'),
+        mk(1500, 'two', 'Verse'),
+        mk(3000, 'three', 'Chorus'),
+        mk(4500, 'four', 'Verse'),
+      ],
+      [evt(0.1, 1.2, 'C'), evt(1.6, 2.4, 'G'), evt(3.1, 4.0, 'Am'), evt(4.6, 5.4, 'F')],
+    );
+
+    expect(sections.map((s) => s.name)).toEqual(['Verse', 'Chorus', 'Verse']);
+    expect(sections.every((s) => s.instrumental === false)).toBe(true);
+    expect(sections[0].lines).toHaveLength(2);
+    expect(sections[1].lines).toHaveLength(1);
+    expect(sections[2].lines).toHaveLength(1);
+    expect(sections[0].lines[0].tokens.find((t) => t.chord)?.chord).toBe('C');
+    expect(sections[1].lines[0].tokens.find((t) => t.chord)?.chord).toBe('Am');
+  });
+
+  it('shifts part windows by offsetMs so a boundary chord changes words', () => {
+    const line: TimedLyricLine = {
+      startMs: 0,
+      durMs: 4000,
+      text: 'Go supercalifragilistic',
+      romanization: 'goo',
+      section: 'Verse',
+      parts: [
+        { startMs: 0, durMs: 2000, text: 'Go ' },
+        { startMs: 2000, durMs: 2000, text: 'supercalifragilistic' },
+      ],
+    };
+    const timeline = [evt(2.1, 3.5, 'D')];
+
+    const unshifted = syncTimedLyricsWithTimeline([line], timeline, 0);
+    expect(unshifted[0].lines[0].start).toBe(0);
+    expect(unshifted[0].lines[0].tokens.find((t) => t.chord === 'D')?.lyric).toBe(
+      'supercalifragilistic',
+    );
+
+    const shifted = syncTimedLyricsWithTimeline([line], timeline, 500);
+    expect(shifted[0].lines[0].start).toBeCloseTo(0.5, 3);
+    expect(shifted[0].lines[0].romanization).toBe('goo');
+    expect(shifted[0].lines[0].tokens.find((t) => t.chord === 'D')?.lyric.startsWith('Go ')).toBe(
+      true,
+    );
+    expect(
+      shifted[0].lines[0].tokens.some(
+        (t) => t.chord === 'D' && t.lyric.startsWith('supercalifragilistic'),
+      ),
+    ).toBe(false);
+  });
+
+  it('falls back to charWeight when parts are missing or have no positive duration', () => {
+    const timeline = [evt(1.0, 2.0, 'G')];
+    const wordTimed = syncTimedLyricsWithTimeline(
+      [
+        {
+          startMs: 0,
+          durMs: 3700,
+          text: 'Go supercalifragilistic',
+          romanization: 'goo',
+          parts: [
+            { startMs: 0, durMs: 3500, text: 'Go ' },
+            { startMs: 3500, durMs: 200, text: 'supercalifragilistic' },
+          ],
+        },
+      ],
+      timeline,
+    );
+    const fallback = syncTimedLyricsWithTimeline(
+      [
+        {
+          startMs: 0,
+          durMs: 3700,
+          text: 'Go supercalifragilistic',
+          romanization: 'goo',
+          parts: [],
+        },
+      ],
+      timeline,
+    );
+    const zeroDur = syncTimedLyricsWithTimeline(
+      [
+        {
+          startMs: 0,
+          durMs: 3700,
+          text: 'Go supercalifragilistic',
+          parts: [
+            { startMs: 0, durMs: 0, text: 'Go ' },
+            { startMs: 0, durMs: 0, text: 'supercalifragilistic' },
+          ],
+        },
+      ],
+      timeline,
+    );
+
+    expect(wordTimed[0].lines[0].tokens.find((t) => t.chord === 'G')?.lyric.startsWith('Go ')).toBe(
+      true,
+    );
+    const fallbackChord = fallback[0].lines[0].tokens.find((t) => t.chord === 'G');
+    expect(fallbackChord?.lyric.startsWith('supercalifragilistic')).toBe(true);
+    expect(fallback[0].lines[0].tokens.map((t) => t.lyric).join('')).toBe(
+      'Go supercalifragilistic',
+    );
+    expect(fallback[0].lines[0].romanization).toBe('goo');
+    expect(fallback[0].name).toBe('Section 1');
+    expect(zeroDur[0].lines[0].tokens.find((t) => t.chord === 'G')?.lyric).toBe(
+      fallbackChord?.lyric,
+    );
+  });
+
+  it('turns instrumental lines into instrumental sections and skips empty gap markers', () => {
+    const sections = syncTimedLyricsWithTimeline(
+      [
+        {
+          startMs: 0,
+          durMs: 4000,
+          text: '',
+          parts: [],
+          instrumental: true,
+          section: 'Intro',
+        },
+        {
+          startMs: 4000,
+          durMs: 2000,
+          text: 'Sing',
+          section: 'Verse',
+          romanization: 'singu',
+          parts: [{ startMs: 4000, durMs: 2000, text: 'Sing' }],
+        },
+        {
+          startMs: 7000,
+          durMs: 0,
+          text: '',
+          parts: [],
+          instrumental: true,
+        },
+        {
+          startMs: 8000,
+          durMs: 2000,
+          text: 'Again',
+          section: 'Verse',
+          parts: [{ startMs: 8000, durMs: 2000, text: 'Again' }],
+        },
+      ],
+      [evt(0.5, 2.0, 'C'), evt(2.0, 3.8, 'G'), evt(4.2, 5.5, 'Am'), evt(8.2, 9.5, 'F')],
+    );
+
+    expect(sections.map((s) => s.name)).toEqual(['Intro', 'Verse', 'Verse']);
+    expect(sections[0].instrumental).toBe(true);
+    expect(sections[0].lines[0].tokens.map((t) => t.chord)).toEqual(['C', 'G']);
+    expect(sections[1].instrumental).toBe(false);
+    expect(sections[1].lines[0].tokens.find((t) => t.chord)?.chord).toBe('Am');
+    expect(sections[1].lines[0].romanization).toBe('singu');
+    expect(sections[2].lines[0].tokens.find((t) => t.chord)?.chord).toBe('F');
+    expect(sections.some((s) => s.lines.length === 0)).toBe(false);
+  });
+
+  it('exposes word-sync metadata on KordoraSongMeta', () => {
+    const meta: KordoraSongMeta = {
+      title: 'T',
+      artist: 'A',
+      defaultKey: 'C',
+      defaultBpm: 120,
+      defaultTimeSig: '4/4',
+      capo: 0,
+      source: 'youtube',
+      lyricsSource: 'unison',
+      lyricsSyncType: 'word',
+      timedLyrics: [],
+      unisonCredit: { videoId: 'abc', submitterName: 'Ada', submitterKeyId: null },
+    };
+    expect(meta.lyricsSyncType).toBe('word');
+    expect(meta.lyricsSource).toBe('unison');
+    expect(meta.unisonCredit?.videoId).toBe('abc');
+    expect(meta.timedLyrics).toEqual([]);
   });
 });
