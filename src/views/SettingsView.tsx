@@ -364,6 +364,34 @@ export function SettingsView({
     }
   };
 
+  const handleDownloadFfmpeg = async () => {
+    setBusyKey('dl:ffmpeg');
+    setDownloadProgress({ percent: 5, message: 'Preparing FFmpeg & ffprobe download...' });
+    setErrorMsg(null);
+    const unlisten = await kordoraApi.listenFfmpegDownloadProgress((evt) => {
+      setDownloadProgress({ percent: evt.percent, message: evt.message });
+    });
+    try {
+      const updatedTools = await kordoraApi.downloadFfmpeg();
+      setMediaTools(updatedTools);
+      onNotify(
+        updatedTools.ffmpeg && updatedTools.ffprobe
+          ? 'FFmpeg and ffprobe are installed and ready.'
+          : updatedTools.ffmpeg
+            ? 'FFmpeg is installed, but ffprobe was not detected.'
+            : 'FFmpeg download finished, but the binaries were not detected.',
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setErrorMsg(message);
+      onNotify(message);
+    } finally {
+      unlisten();
+      setBusyKey(null);
+      setDownloadProgress(null);
+    }
+  };
+
   const handleSetupAiRuntime = async () => {
     setBusyKey('dl:ai-runtime');
     setDownloadProgress({ percent: 5, message: 'Preparing uv & Python AI runtime...' });
@@ -1088,25 +1116,43 @@ export function SettingsView({
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
                               <CheckCircle2 size={11} />
                               Installed
+                              {mediaTools.ffmpegSource === 'app' ? ' (App Bin)' : ' (PATH)'}
+                              {mediaTools.ffprobe ? ' · ffprobe ready' : ' · ffprobe missing'}
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
                               Not Found
+                              {mediaTools?.ffprobe === false ? ' · ffprobe missing' : ''}
                             </span>
                           )}
                         </span>
                         <span className={styles.settingHint}>
-                          Required for MP3/FLAC/M4A/Opus decoding and cover extraction. Place in system PATH or {cacheInfo.appDataDir}/bin.
+                          Required for MP3/FLAC/M4A/Opus decoding and cover extraction. Download FFmpeg and ffprobe into the app bin, or place them on PATH.
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSm}`}
-                        onClick={() => void kordoraApi.openFolderPath(`${cacheInfo.appDataDir}/bin`)}
-                      >
-                        <FolderOpen size={13} />
-                        Open bin Folder
-                      </button>
+                      <div className={styles.btnRow}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${mediaTools?.ffmpeg ? styles.btnSm : styles.btnPrimary}`}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDownloadFfmpeg()}
+                        >
+                          <Download size={14} />
+                          {busyKey === 'dl:ffmpeg'
+                            ? 'Downloading...'
+                            : mediaTools?.ffmpeg
+                              ? 'Reinstall FFmpeg'
+                              : 'Download FFmpeg'}
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSm}`}
+                          onClick={() => void kordoraApi.openFolderPath(`${cacheInfo.appDataDir}/bin`)}
+                        >
+                          <FolderOpen size={13} />
+                          Open bin Folder
+                        </button>
+                      </div>
                     </div>
 
                     {/* 6. Python & AI Runtime via uv */}

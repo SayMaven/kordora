@@ -111,6 +111,8 @@ export interface AppSettingEntry {
 export interface MediaToolStatus {
   ytDlp: boolean;
   ffmpeg: boolean;
+  ffprobe?: boolean;
+  ffmpegSource?: string;
   ytDlpVersion: string;
   ytDlpSource: string;
   python: boolean;
@@ -436,6 +438,8 @@ export const kordoraApi = {
       return {
         ytDlp: false,
         ffmpeg: false,
+        ffprobe: false,
+        ffmpegSource: 'missing',
         ytDlpVersion: '',
         ytDlpSource: 'missing',
         python: false,
@@ -467,6 +471,15 @@ export const kordoraApi = {
       throw new Error('Unduhan yt-dlp hanya tersedia di aplikasi desktop Tauri.');
     }
     const res = await invoke<MediaToolStatus>('download_yt_dlp');
+    cachedMediaTools = res;
+    return res;
+  },
+
+  async downloadFfmpeg(): Promise<MediaToolStatus> {
+    if (!isTauriRuntime()) {
+      throw new Error('Unduhan FFmpeg hanya tersedia di aplikasi desktop Tauri.');
+    }
+    const res = await invoke<MediaToolStatus>('download_ffmpeg');
     cachedMediaTools = res;
     return res;
   },
@@ -583,6 +596,17 @@ export const kordoraApi = {
   ): Promise<UnlistenFn> {
     if (isTauriRuntime()) {
       return listen<YoutubeProgressEvent>('youtube-progress', (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+
+  async listenFfmpegDownloadProgress(
+    handler: (evt: YoutubeProgressEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<YoutubeProgressEvent>('ffmpeg-download-progress', (event) => {
         handler(event.payload);
       });
     }
