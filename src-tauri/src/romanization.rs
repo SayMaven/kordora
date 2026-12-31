@@ -669,6 +669,7 @@ fn push_spanned_romaji(
     byte_start: usize,
     byte_end: usize,
     romaji: &str,
+    add_space: bool,
 ) {
     let text = romaji.trim();
     if text.is_empty() || byte_end <= byte_start {
@@ -688,7 +689,7 @@ fn push_spanned_romaji(
     }
     if overlapping.len() == 1 {
         let idx = overlapping[0].0;
-        if !out[idx].is_empty() && !out[idx].ends_with(' ') {
+        if add_space && !out[idx].is_empty() && !out[idx].ends_with(' ') {
             out[idx].push(' ');
         }
         out[idx].push_str(text);
@@ -711,7 +712,7 @@ fn push_spanned_romaji(
         let end = end.clamp(cursor, total_chars);
         let piece: String = chars[cursor..end].iter().collect();
         if !piece.is_empty() {
-            if pos == 0 && !out[idx].is_empty() && !out[idx].ends_with(' ') {
+            if pos == 0 && add_space && !out[idx].is_empty() && !out[idx].ends_with(' ') {
                 out[idx].push(' ');
             }
             out[idx].push_str(&piece);
@@ -753,7 +754,7 @@ fn romanize_tokens_with_segmenter(
             let end_byte = chars.get(i).map_or(full.len(), |&(b, _)| b);
             let hangul_chars: Vec<char> = chars[start_i..i].iter().map(|&(_, c)| c).collect();
             let rom = romanize_hangul(&hangul_chars);
-            push_spanned_romaji(&mut out, &ranges, byte_pos, end_byte, &rom);
+            push_spanned_romaji(&mut out, &ranges, byte_pos, end_byte, &rom, true);
             continue;
         }
         if is_japanese_char(ch) {
@@ -764,6 +765,8 @@ fn romanize_tokens_with_segmenter(
             let end_byte = chars.get(i).map_or(full.len(), |&(b, _)| b);
             let run = &full[byte_pos..end_byte];
             let spanned = segment_japanese_run_spanned(seg, run, byte_pos, unidic);
+            let mut prev_kana = String::new();
+            let mut prev_word: Option<&JaWord> = None;
             let mut w_idx = 0;
             while w_idx < spanned.len() {
                 let sw = &spanned[w_idx];
@@ -811,11 +814,22 @@ fn romanize_tokens_with_segmenter(
                 };
                 if let (Some(reading), Some(n)) = (counted, next_sw) {
                     let rom = kana_to_romaji_str(reading);
-                    push_spanned_romaji(&mut out, &ranges, sw.byte_start, n.byte_end, &rom);
+                    let add_space = prev_word.is_some()
+                        && !prev_word.is_some_and(|p| joins(p, &sw.word, &prev_kana));
+                    push_spanned_romaji(
+                        &mut out,
+                        &ranges,
+                        sw.byte_start,
+                        n.byte_end,
+                        &rom,
+                        add_space,
+                    );
+                    prev_kana = reading.to_string();
+                    prev_word = Some(&n.word);
                     w_idx += 2;
                     continue;
                 }
-                let rom = match &sw.word.reading {
+                let reading_opt = match &sw.word.reading {
                     Some(r)
                         if sw.word.surface == "何"
                             && r == "ナニ"
@@ -828,15 +842,33 @@ fn romanize_tokens_with_segmenter(
                                     ])
                                 }) =>
                     {
-                        kana_to_romaji_str("ナン")
+                        Some("ナン".to_string())
                     }
-                    Some(r) => kana_to_romaji_str(r),
+                    Some(r) => Some(r.clone()),
                     None if sw.word.surface.chars().all(is_japanese_kana) => {
-                        kana_to_romaji_str(&to_katakana(&sw.word.surface))
+                        Some(to_katakana(&sw.word.surface))
                     }
-                    None => sw.word.surface.clone(),
+                    None => None,
                 };
-                push_spanned_romaji(&mut out, &ranges, sw.byte_start, sw.byte_end, &rom);
+                let (rom, cur_kana) = match reading_opt {
+                    Some(r) => (kana_to_romaji_str(&r), r),
+                    None => (sw.word.surface.clone(), String::new()),
+                };
+                let tail = cur_kana
+                    .starts_with(['ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ', 'ュ', 'ョ', 'ヮ', 'ー']);
+                let add_space = !tail
+                    && prev_word.is_some()
+                    && !prev_word.is_some_and(|p| joins(p, &sw.word, &prev_kana));
+                push_spanned_romaji(
+                    &mut out,
+                    &ranges,
+                    sw.byte_start,
+                    sw.byte_end,
+                    &rom,
+                    add_space,
+                );
+                prev_kana = cur_kana;
+                prev_word = Some(&sw.word);
                 w_idx += 1;
             }
             continue;
