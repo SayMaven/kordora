@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { ArrowRight, Eye, Grid, Languages } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Eye, Grid, Languages } from 'lucide-react';
 import styles from '../SongStudioView.module.css';
 
 interface StudioLiveHudProps {
@@ -26,6 +26,12 @@ interface StudioLiveHudProps {
   onToggleChordsOnly: () => void;
   showRomanization: boolean;
   onToggleRomanization: () => void;
+  canJumpPrevChord?: boolean;
+  canJumpNextChord?: boolean;
+  onJumpPrevChord?: () => void;
+  onJumpNextChord?: () => void;
+  /** Visible label for the romanization toggle. Defaults to Romaji. */
+  romanizeLabel?: string;
 }
 
 export function StudioLiveHud({
@@ -52,6 +58,11 @@ export function StudioLiveHud({
   onToggleChordsOnly,
   showRomanization,
   onToggleRomanization,
+  canJumpPrevChord,
+  canJumpNextChord,
+  onJumpPrevChord,
+  onJumpNextChord,
+  romanizeLabel = 'Romaji',
 }: StudioLiveHudProps) {
   if (!showHud && !showDisplayBar) return null;
 
@@ -60,6 +71,19 @@ export function StudioLiveHud({
       {showHud && (
         <div className={styles.liveHud} aria-label="Chord sedang berjalan">
           <div className={styles.hudChordsGroup}>
+            {onJumpPrevChord && (
+              <button
+                type="button"
+                className={styles.stepBtn}
+                onClick={onJumpPrevChord}
+                disabled={canJumpPrevChord === false}
+                aria-label="Previous chord"
+                title="Previous chord"
+              >
+                <ChevronLeft size={14} />
+              </button>
+            )}
+
             <div className={styles.hudNowSlot}>
               <span className={styles.hudLabel}>
                 Now {currentChord ? `· -${segRemaining.toFixed(1)}s` : ''}
@@ -101,6 +125,19 @@ export function StudioLiveHud({
                   <span className={styles.hudChordAfter}>{afterNextChord}</span>
                 </div>
               </>
+            )}
+
+            {onJumpNextChord && (
+              <button
+                type="button"
+                className={styles.stepBtn}
+                onClick={onJumpNextChord}
+                disabled={canJumpNextChord === false}
+                aria-label="Next chord"
+                title="Next chord"
+              >
+                <ChevronRight size={14} />
+              </button>
             )}
           </div>
 
@@ -172,7 +209,7 @@ export function StudioLiveHud({
             title="Show romanization under each lyric line"
           >
             <Languages size={12.5} />
-            Romaji
+            {romanizeLabel}
           </button>
         </div>
       )}
