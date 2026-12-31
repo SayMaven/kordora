@@ -385,6 +385,7 @@ interface SongStudioViewProps {
   focusMode: boolean;
   whisperModel?: string;
   alignLanguage?: string;
+  whisperUseDemucs?: boolean;
   onToggleFocusMode: () => void;
   onSaveSongEdit: (songId: string, updated: KordoraSong) => Promise<void>;
   onAnalyzeAudio?: (songId: string, useDemucs?: boolean) => Promise<void>;
@@ -404,6 +405,7 @@ export function SongStudioView({
   focusMode,
   whisperModel = 'small',
   alignLanguage = 'auto',
+  whisperUseDemucs = false,
   onToggleFocusMode,
   onSaveSongEdit,
   onAnalyzeAudio,
@@ -1433,6 +1435,7 @@ export function SongStudioView({
         cleaned,
         whisperModel,
         alignLanguage === 'auto' ? undefined : alignLanguage,
+        whisperUseDemucs,
       );
       setManualLrcText(res.syncedLrc);
       const hasWordLines =
@@ -2685,6 +2688,7 @@ export function SongStudioView({
               }}
               whisperModel={whisperModel}
               alignLanguage={alignLanguage}
+              whisperUseDemucs={whisperUseDemucs}
               aligningLyrics={aligningLyrics}
               onQuickWhisperAlign={handleQuickWhisperAlign}
               needsOfflineRomanization={needsOfflineRomanization}

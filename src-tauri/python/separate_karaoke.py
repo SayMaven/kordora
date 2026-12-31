@@ -66,15 +66,24 @@ def encode_stereo_flac(stereo: np.ndarray, sr: int, output_path: Path) -> None:
     tmp_path.replace(output_path)
 
 
-def generate_no_vocals(audio_path: str) -> dict:
+def generate_no_vocals(audio_path: str, require_vocals: bool = False) -> dict:
     src = Path(audio_path)
     if not src.exists():
         raise FileNotFoundError(f"File audio tidak ditemukan: {audio_path}")
 
-    out_path = src.parent / "stems" / "no_vocals.flac"
-    if out_path.exists() and out_path.stat().st_size > 10_000:
+    stems_dir = src.parent / "stems"
+    out_path = stems_dir / "no_vocals.flac"
+    vocals_path = stems_dir / "vocals.flac"
+    has_no_vocals = out_path.exists() and out_path.stat().st_size > 10_000
+    has_vocals = vocals_path.exists() and vocals_path.stat().st_size > 10_000
+
+    if has_no_vocals and (has_vocals or not require_vocals):
         emit_progress("done", 100, "Memuat trek tanpa vokal dari cache...")
-        return {"instrumentalPath": str(out_path), "cached": True}
+        return {
+            "instrumentalPath": str(out_path),
+            "vocalsPath": str(vocals_path) if has_vocals else None,
+            "cached": True,
+        }
 
     try:
         import torch
@@ -100,7 +109,7 @@ def generate_no_vocals(audio_path: str) -> dict:
     wav_std = ref.std().clamp(min=1e-6)
     wav_norm = (wav - ref.mean()) / wav_std
 
-    emit_progress("separate", 55, f"Menghapus vokal ({device.upper()})...")
+    emit_progress("separate", 55, f"Memisahkan vokal & instrumen ({device.upper()})...")
     with torch.no_grad():
         sources = apply_model(
             model,
@@ -115,15 +124,26 @@ def generate_no_vocals(audio_path: str) -> dict:
 
     source_names = list(getattr(model, "sources", ["drums", "bass", "other", "vocals"]))
     no_vocals = torch.zeros_like(sources[0])
+    vocals_stem = None
     for idx, name in enumerate(source_names):
-        if name != "vocals":
+        if name == "vocals":
+            vocals_stem = sources[idx]
+        else:
             no_vocals = no_vocals + sources[idx]
 
-    emit_progress("encode", 88, "Menyimpan audio instrumental...")
+    emit_progress("encode", 86, "Menyimpan trek instrumental & vokal...")
     encode_stereo_flac(no_vocals.cpu().numpy(), model_sr, out_path)
+    saved_vocals: str | None = None
+    if vocals_stem is not None:
+        encode_stereo_flac(vocals_stem.cpu().numpy(), model_sr, vocals_path)
+        saved_vocals = str(vocals_path)
 
-    emit_progress("done", 100, "Mode Tanpa Vokal siap.")
-    return {"instrumentalPath": str(out_path), "cached": False}
+    emit_progress("done", 100, "Pemisahan vokal & instrumen selesai.")
+    return {
+        "instrumentalPath": str(out_path),
+        "vocalsPath": saved_vocals,
+        "cached": False,
+    }
 
 
 def main() -> None:
@@ -132,11 +152,12 @@ def main() -> None:
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8")
     if len(sys.argv) < 2:
-        print(json.dumps({"error": "Usage: separate_karaoke.py <audio_path>"}))
+        print(json.dumps({"error": "Usage: separate_karaoke.py <audio_path> [--require-vocals]"}))
         sys.exit(1)
 
+    require_vocals = "--require-vocals" in sys.argv[2:]
     try:
-        res = generate_no_vocals(sys.argv[1])
+        res = generate_no_vocals(sys.argv[1], require_vocals=require_vocals)
         print(json.dumps(res, ensure_ascii=True))
     except Exception as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=True))

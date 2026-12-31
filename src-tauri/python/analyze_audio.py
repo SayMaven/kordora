@@ -253,6 +253,39 @@ def separate_harmonic_stem(
                 )
                 if proc.returncode == 0 and tmp_flac.exists():
                     tmp_flac.replace(no_vocals_path)
+
+            # Also save stereo vocals.flac so Whisper Align can reuse clean vocals later
+            vocals_path = cache_dir / "vocals.flac"
+            if not vocals_path.exists() and "vocals" in source_names:
+                v_idx = source_names.index("vocals")
+                v_clipped = np.clip(sources[v_idx].cpu().numpy().T, -0.99, 0.99)
+                v_pcm_i16 = (v_clipped * 32767.0).astype(np.int16).tobytes()
+                v_tmp_flac = vocals_path.with_suffix(".tmp.flac")
+                v_proc = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-v",
+                        "error",
+                        "-f",
+                        "s16le",
+                        "-ac",
+                        "2",
+                        "-ar",
+                        str(model_sr),
+                        "-i",
+                        "-",
+                        "-c:a",
+                        "flac",
+                        str(v_tmp_flac),
+                    ],
+                    input=v_pcm_i16,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                )
+                if v_proc.returncode == 0 and v_tmp_flac.exists():
+                    v_tmp_flac.replace(vocals_path)
         except Exception:
             pass
     return result

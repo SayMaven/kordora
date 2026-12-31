@@ -444,6 +444,52 @@ pub fn run_python_analyzer(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn is_demucs_model_ready(model_cache_dir: &Path) -> bool {
+    let hf_snaps = model_cache_dir
+        .join("huggingface")
+        .join("hub")
+        .join("models--adefossez--HTDemucs")
+        .join("snapshots");
+    let torch_ckpts = model_cache_dir.join("torch").join("hub").join("checkpoints");
+    std::fs::read_dir(&hf_snaps)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
+        || std::fs::read_dir(&torch_ckpts)
+            .map(|mut it| it.next().is_some())
+            .unwrap_or(false)
+}
+
+fn has_existing_vocal_stem(audio_path: &Path) -> bool {
+    let Some(parent) = audio_path.parent() else {
+        return false;
+    };
+    let stems_dir = parent.join("stems");
+    let Ok(entries) = std::fs::read_dir(stems_dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        let name_ok = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("vocals"))
+            .unwrap_or(false);
+        let ext_ok = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|e| matches!(e.to_ascii_lowercase().as_str(), "wav" | "flac" | "mp3" | "ogg" | "opus"))
+            .unwrap_or(false);
+        let size_ok = entry.metadata().map(|m| m.len() > 10_000).unwrap_or(false);
+        name_ok && ext_ok && size_ok
+    })
+}
+
+pub struct AlignOptions<'a> {
+    pub model: &'a str,
+    pub language: Option<&'a str>,
+    pub auto_separate_vocals: bool,
+}
+
 pub fn run_python_aligner(
     app: &AppHandle,
     app_data_dir: &Path,
@@ -451,9 +497,11 @@ pub fn run_python_aligner(
     song_id: &str,
     audio_path: &Path,
     plain_lyrics: &str,
-    model: &str,
-    language: Option<&str>,
+    options: AlignOptions<'_>,
 ) -> KordoraResult<LyricAlignmentResult> {
+    let model = options.model;
+    let language = options.language;
+    let auto_separate_vocals = options.auto_separate_vocals;
     if !audio_path.exists() {
         return Err(KordoraError::NotFound(format!(
             "File audio tidak ditemukan: {}",
@@ -470,6 +518,25 @@ pub fn run_python_aligner(
         return Err(KordoraError::NotFound(format!(
             "MODEL_MISSING:whisper:{model}|Model Sinkronisasi Lirik (Whisper {model}) belum diunduh. Silakan unduh di Pengaturan → Mesin AI & Model."
         )));
+    }
+
+    if auto_separate_vocals && !has_existing_vocal_stem(audio_path) && is_demucs_model_ready(model_cache_dir) {
+        let sep_args = vec![
+            audio_path.to_string_lossy().to_string(),
+            "--require-vocals".to_string(),
+        ];
+        if let Err(err) = run_python_script_with_progress(
+            app,
+            app_data_dir,
+            model_cache_dir,
+            song_id,
+            "separate_karaoke.py",
+            KARAOKE_SCRIPT,
+            &sep_args,
+            "lyric-align-progress",
+        ) {
+            eprintln!("[kordora] Optional Demucs pre-separation before Whisper skipped due to error: {err}");
+        }
     }
 
     let tmp_dir = app_data_dir.join("tmp");
@@ -550,18 +617,7 @@ pub fn run_python_karaoke_separation(
         }
     }
 
-    let hf_snaps = model_cache_dir
-        .join("huggingface")
-        .join("hub")
-        .join("models--adefossez--HTDemucs")
-        .join("snapshots");
-    let torch_ckpts = model_cache_dir.join("torch").join("hub").join("checkpoints");
-    let demucs_ready = std::fs::read_dir(&hf_snaps)
-        .map(|mut it| it.next().is_some())
-        .unwrap_or(false)
-        || std::fs::read_dir(&torch_ckpts)
-            .map(|mut it| it.next().is_some())
-            .unwrap_or(false);
+    let demucs_ready = is_demucs_model_ready(model_cache_dir);
     if !demucs_ready {
         return Err(KordoraError::NotFound(
             "MODEL_MISSING:demucs|Model Pemisah Vokal (Demucs htdemucs) belum diunduh. Silakan unduh di Pengaturan → Mesin AI & Model.".to_string(),

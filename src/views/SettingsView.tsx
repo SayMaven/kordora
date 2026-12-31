@@ -51,6 +51,8 @@ interface SettingsViewProps {
   onChangeWhisperModel: (model: WhisperModelOption) => void;
   alignLanguage: AlignLanguageOption;
   onChangeAlignLanguage: (lang: AlignLanguageOption) => void;
+  whisperUseDemucs?: boolean;
+  onToggleWhisperUseDemucs?: () => void;
   onMediaMigrated?: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -267,6 +269,8 @@ export function SettingsView({
   onChangeWhisperModel,
   alignLanguage,
   onChangeAlignLanguage,
+  whisperUseDemucs = false,
+  onToggleWhisperUseDemucs,
   onMediaMigrated,
   onNotify,
 }: SettingsViewProps) {
@@ -559,8 +563,9 @@ export function SettingsView({
   const showWhisperPref = matchesQuery('Whisper lyrics alignment model tiny base small medium large');
   const showWhisperModel = matchesQuery(`Whisper ${whisperModel} lyrics sync download`);
   const showLanguage = matchesQuery('Primary Lyrics Language auto detect Indonesian English Japanese');
+  const showWhisperDemucs = matchesQuery('Separate Vocals Before Whisper Demucs isolate vocals clean stem alignment');
   const showRomajiDict = matchesQuery('Romanization Dictionary IPADIC UniDic Japanese kanji romaji');
-  const showLyricsSection = showWhisperPref || showWhisperModel || showLanguage || showRomajiDict;
+  const showLyricsSection = showWhisperPref || showWhisperModel || showLanguage || showWhisperDemucs || showRomajiDict;
 
   const showYtDlp = matchesQuery('yt-dlp YouTube audio downloader');
   const showFfmpeg = matchesQuery('FFmpeg ffprobe audio decoder cover art');
@@ -1050,6 +1055,27 @@ export function SettingsView({
                           onChange={onChangeAlignLanguage}
                         />
                       </div>
+                    </div>
+                  )}
+
+                  {showWhisperDemucs && onToggleWhisperUseDemucs && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>Separate Vocals Before Whisper</span>
+                        <span className={styles.settingHint}>
+                          Optional. Runs Demucs first when no vocal stem exists (slower, cleaner word timing).
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={whisperUseDemucs}
+                        className={`${styles.switch} ${whisperUseDemucs ? styles.switchOn : ''}`}
+                        onClick={onToggleWhisperUseDemucs}
+                        title="Toggle automatic Demucs vocal separation before Whisper Align"
+                      >
+                        <span className={styles.switchThumb} />
+                      </button>
                     </div>
                   )}
 

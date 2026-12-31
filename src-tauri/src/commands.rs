@@ -231,6 +231,7 @@ pub async fn align_plain_lyrics(
     plain_lyrics: String,
     model: Option<String>,
     language: Option<String>,
+    auto_separate_vocals: Option<bool>,
 ) -> KordoraResult<crate::analyzer::LyricAlignmentResult> {
     let song = db.get_song(&song_id)?;
     let app_data_dir = app
@@ -245,6 +246,7 @@ pub async fn align_plain_lyrics(
         .filter(|s| !s.is_empty())
         .unwrap_or("small")
         .to_string();
+    let should_separate_vocals = auto_separate_vocals.unwrap_or(false);
 
     tauri::async_runtime::spawn_blocking(move || {
         crate::analyzer::run_python_aligner(
@@ -254,8 +256,11 @@ pub async fn align_plain_lyrics(
             &song_id,
             &audio_path,
             &plain_lyrics,
-            &model_name,
-            language.as_deref(),
+            crate::analyzer::AlignOptions {
+                model: &model_name,
+                language: language.as_deref(),
+                auto_separate_vocals: should_separate_vocals,
+            },
         )
     })
     .await

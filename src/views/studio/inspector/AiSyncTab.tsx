@@ -31,6 +31,7 @@ interface AiSyncTabProps {
   onOpenManualLyrics: () => void;
   whisperModel: string;
   alignLanguage: string;
+  whisperUseDemucs?: boolean;
   aligningLyrics: boolean;
   onQuickWhisperAlign: () => void;
   needsOfflineRomanization: boolean;
@@ -61,6 +62,7 @@ export function AiSyncTab({
   onOpenManualLyrics,
   whisperModel,
   alignLanguage,
+  whisperUseDemucs = false,
   aligningLyrics,
   onQuickWhisperAlign,
   needsOfflineRomanization,
@@ -186,8 +188,9 @@ export function AiSyncTab({
         {hasAudio ? (
           <>
             <p className={styles.panelNote}>
-              Sync plain lyrics directly to vocals · Lang:{' '}
-              <span className="mono">{alignLanguage}</span>
+              Sync plain lyrics to audio · Lang:{' '}
+              <span className="mono">{alignLanguage}</span> ·{' '}
+              {whisperUseDemucs ? 'Auto-isolate vocals (Demucs)' : 'Uses vocal stem if cached'}
             </p>
             <button
               type="button"

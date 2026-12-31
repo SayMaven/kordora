@@ -628,6 +628,7 @@ export const kordoraApi = {
     plainLyrics: string,
     model = 'small',
     language?: string,
+    autoSeparateVocals = false,
   ): Promise<LyricAlignmentResult> {
     if (!isTauriRuntime()) {
       throw new Error('Auto-sync lirik AI hanya tersedia di aplikasi desktop Tauri.');
@@ -637,6 +638,7 @@ export const kordoraApi = {
       plainLyrics,
       model,
       language,
+      autoSeparateVocals,
     });
   },
 
