@@ -291,7 +291,11 @@ pub async fn download_yt_dlp(app_data_dir: &Path) -> KordoraResult<MediaToolStat
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
-        .user_agent("Kordora/0.1 (https://github.com/kordora)")
+        .user_agent(concat!(
+            "Kordora/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/SayMaven/kordora)"
+        ))
         .build()
         .map_err(|e| KordoraError::InvalidInput(format!("HTTP client error: {e}")))?;
 
@@ -463,7 +467,7 @@ fn extract_ffmpeg_archive(archive_path: &Path, extract_dir: &Path) -> KordoraRes
     #[cfg(not(target_os = "windows"))]
     if !tar_ok {
         return Err(KordoraError::InvalidInput(
-            "Gagal mengekstrak arsip FFmpeg dengan tar.".to_string(),
+            "Gagal mengekstrak arsip FFmpeg dengan tar. Pastikan 'tar' (dan 'xz-utils' untuk .tar.xz di Linux) sudah terpasang.".to_string(),
         ));
     }
 
@@ -500,7 +504,11 @@ fn emit_ffmpeg_progress(app: &AppHandle, stage: &str, percent: u8, message: impl
 async fn download_archive_file(url: &str, dest: &Path) -> KordoraResult<()> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(300))
-        .user_agent("Kordora/0.1 (https://github.com/SayMaven/kordora)")
+        .user_agent(concat!(
+            "Kordora/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/SayMaven/kordora)"
+        ))
         .build()
         .map_err(|e| KordoraError::InvalidInput(format!("HTTP client error: {e}")))?;
 
