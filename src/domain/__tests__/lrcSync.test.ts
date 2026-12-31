@@ -379,6 +379,63 @@ describe('syncTimedLyricsWithTimeline', () => {
     );
   });
 
+  it('spreads a single coarse timed part across chords instead of bunching on the first', () => {
+    // v0.2.0 dumped "僕は信じてるから" onto B and left Em/Bm blank.
+    const sections = syncTimedLyricsWithTimeline(
+      [
+        {
+          startMs: 23000,
+          durMs: 4000,
+          text: '僕は信じてるから',
+          romanization: 'boku wa shinjiteru kara',
+          section: 'Verse',
+          parts: [{ startMs: 23000, durMs: 4000, text: '僕は信じてるから' }],
+        },
+      ],
+      [evt(23, 24, 'B'), evt(24, 26, 'Em'), evt(26, 27, 'Bm')],
+    );
+
+    const line = sections[0].lines[0];
+    expect(line.romanization).toBe('boku wa shinjiteru kara');
+    expect(line.tokens).toEqual([
+      { chord: 'B', lyric: '僕', start: 23, end: 24 },
+      { chord: 'Em', lyric: 'は信じて', start: 24, end: 26 },
+      { chord: 'Bm', lyric: 'るから', start: 26, end: 27 },
+    ]);
+    expect(line.tokens.map((t) => t.lyric).join('')).toBe('僕は信じてるから');
+    expect(line.tokens.every((t) => t.chord && t.lyric.length > 0)).toBe(true);
+  });
+
+  it('spreads several chords that land inside one long word-timed part', () => {
+    const sections = syncTimedLyricsWithTimeline(
+      [
+        {
+          startMs: 23000,
+          durMs: 5500,
+          text: '僕は信じてるからよ',
+          romanization: 'boku',
+          section: 'Chorus',
+          parts: [
+            { startMs: 23000, durMs: 4000, text: '僕は信じてるから' },
+            { startMs: 27000, durMs: 1500, text: 'よ' },
+          ],
+        },
+      ],
+      [evt(23, 24, 'B'), evt(24, 26, 'Em'), evt(26, 27, 'Bm'), evt(27.2, 28.5, 'C')],
+    );
+
+    const line = sections[0].lines[0];
+    expect(line.romanization).toBe('boku');
+    expect(line.tokens).toEqual([
+      { chord: 'B', lyric: '僕', start: 23, end: 24 },
+      { chord: 'Em', lyric: 'は信じて', start: 24, end: 26 },
+      { chord: 'Bm', lyric: 'るから', start: 26, end: 27 },
+      { chord: 'C', lyric: 'よ', start: 27.2, end: 28.5 },
+    ]);
+    expect(line.tokens.filter((t) => t.chord).every((t) => t.lyric.length > 0)).toBe(true);
+    expect(line.tokens.map((t) => t.lyric).join('')).toBe('僕は信じてるからよ');
+  });
+
   it('turns instrumental lines into instrumental sections and skips empty gap markers', () => {
     const sections = syncTimedLyricsWithTimeline(
       [
