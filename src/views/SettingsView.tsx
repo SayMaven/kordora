@@ -37,6 +37,8 @@ interface SettingsViewProps {
   onToggleTheme: () => void;
   paletteId?: PaletteId;
   onChangePalette?: (palette: PaletteId) => void;
+  useCoverAccent?: boolean;
+  onToggleCoverAccent?: () => void;
   leftHanded: boolean;
   onToggleLeftHanded: () => void;
   tuningId: string;
@@ -251,6 +253,8 @@ export function SettingsView({
   onToggleTheme,
   paletteId = 'cobalt',
   onChangePalette,
+  useCoverAccent = false,
+  onToggleCoverAccent,
   leftHanded,
   onToggleLeftHanded,
   tuningId,
@@ -653,6 +657,25 @@ export function SettingsView({
                         );
                       })}
                     </div>
+                  </div>
+                )}
+
+                {onToggleCoverAccent && (
+                  <div className={styles.settingRow}>
+                    <div className={styles.settingInfo}>
+                      <span className={styles.settingLabel}>From the Cover (Studio Accent)</span>
+                      <span className={styles.settingHint}>
+                        Extract a contrast-safe OKLCH accent color from each song&apos;s album cover inside Song Studio. Backgrounds and lyrics stay on your base theme.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className={`${styles.btn} ${useCoverAccent ? styles.btnPrimary : ''}`}
+                      onClick={onToggleCoverAccent}
+                      aria-pressed={useCoverAccent}
+                    >
+                      {useCoverAccent ? 'ON' : 'OFF'}
+                    </button>
                   </div>
                 )}
 

@@ -1,0 +1,233 @@
+import { BookmarkPlus, Volume2, X } from 'lucide-react';
+import { ChordDiagramSvg } from '../../../components/ChordDiagramSvg';
+import { Badge, Button } from '../../../components/ui';
+import type { ChordVoicing, TuningPreset } from '../../../domain/types';
+import { strumMidiNotes } from '../../../audio/webAudioEngine';
+import styles from '../../SongStudioView.module.css';
+
+interface PlayTabProps {
+  soundingKey: string;
+  capo: number;
+  beginnerCapo: number | null;
+  onChangeCapo: (capo: number) => void;
+  transpose: number;
+  onChangeTranspose: (delta: number) => void;
+  hasSyncedLyrics: boolean;
+  showLyricOffset: boolean;
+  lyricOffsetMs: number;
+  savedLyricOffsetMs: number;
+  onChangeLyricOffsetMs: (delta: number) => void;
+  onSaveLyricOffset: () => void;
+  selectedChord: string | null;
+  activeVoicing: ChordVoicing | null;
+  inspectedVoicings: ChordVoicing[];
+  voicingIdx: number;
+  onCycleVoicing: () => void;
+  onClearSelectedChord: () => void;
+  onSaveChordToCollection: (voicing: ChordVoicing) => void;
+  tuning: TuningPreset;
+  leftHanded: boolean;
+}
+
+export function PlayTab({
+  soundingKey,
+  capo,
+  beginnerCapo,
+  onChangeCapo,
+  transpose,
+  onChangeTranspose,
+  hasSyncedLyrics,
+  showLyricOffset,
+  lyricOffsetMs,
+  savedLyricOffsetMs,
+  onChangeLyricOffsetMs,
+  onSaveLyricOffset,
+  selectedChord,
+  activeVoicing,
+  inspectedVoicings,
+  voicingIdx,
+  onCycleVoicing,
+  onClearSelectedChord,
+  onSaveChordToCollection,
+  tuning,
+  leftHanded,
+}: PlayTabProps) {
+  return (
+    <>
+      <div className={styles.inspectorCard}>
+        <div className={styles.inspectorHeader}>
+          <span className={styles.inspectorTitle}>Key &amp; Capo</span>
+          <Badge mono>{soundingKey}</Badge>
+        </div>
+
+        <div className={styles.inspectorRow}>
+          <span>Capo</span>
+          <div className={styles.pillControl}>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => onChangeCapo(capo - 1)}
+              aria-label="Decrease capo"
+            >
+              -
+            </button>
+            <span className="mono" style={{ minWidth: 18, textAlign: 'center' }}>
+              {capo}
+            </span>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => onChangeCapo(capo + 1)}
+              aria-label="Increase capo"
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        {beginnerCapo !== null && capo !== beginnerCapo && (
+          <button
+            type="button"
+            className={styles.toggleBtn}
+            style={{ width: '100%', justifyContent: 'center' }}
+            onClick={() => onChangeCapo(beginnerCapo)}
+            title="Set capo to easiest open-chord position"
+          >
+            Use Beginner Capo {beginnerCapo}
+          </button>
+        )}
+
+        <div className={styles.inspectorRow}>
+          <span>Transpose</span>
+          <div className={styles.pillControl}>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => onChangeTranspose(-1)}
+              aria-label="Transpose down"
+            >
+              -
+            </button>
+            <span className="mono" style={{ minWidth: 26, textAlign: 'center' }}>
+              {transpose > 0 ? `+${transpose}` : transpose}
+            </span>
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={() => onChangeTranspose(1)}
+              aria-label="Transpose up"
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        {hasSyncedLyrics && showLyricOffset && (
+          <div className={styles.inspectorRow}>
+            <span>Lyrics Offset</span>
+            <div className={styles.pillControl}>
+              <button
+                type="button"
+                className={styles.stepBtn}
+                onClick={() => onChangeLyricOffsetMs(-200)}
+                aria-label="Shift lyrics earlier 200ms"
+              >
+                -
+              </button>
+              <span className="mono" style={{ minWidth: 50, textAlign: 'center' }}>
+                {lyricOffsetMs >= 0 ? `+${lyricOffsetMs}` : lyricOffsetMs}ms
+              </span>
+              <button
+                type="button"
+                className={styles.stepBtn}
+                onClick={() => onChangeLyricOffsetMs(200)}
+                aria-label="Shift lyrics later 200ms"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        )}
+
+        {hasSyncedLyrics && lyricOffsetMs !== savedLyricOffsetMs && (
+          <Button variant="primary" size="sm" onClick={onSaveLyricOffset}>
+            Save Lyrics Offset
+          </Button>
+        )}
+      </div>
+
+      <div className={styles.inspectorCard}>
+        <div className={styles.inspectorHeader}>
+          <span className={styles.inspectorTitle}>Chord Inspector</span>
+          {selectedChord && (
+            <button
+              type="button"
+              className={styles.stepBtn}
+              onClick={onClearSelectedChord}
+              aria-label="Clear selected chord"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+
+        {selectedChord && activeVoicing ? (
+          <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <strong className="mono" style={{ fontSize: 18, color: 'var(--c-accent)' }}>
+                {selectedChord}
+              </strong>
+              <span style={{ fontSize: 11, color: 'var(--c-muted)' }}>{tuning.name}</span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0' }}>
+              <ChordDiagramSvg
+                frets={activeVoicing.frets}
+                rootPc={activeVoicing.root}
+                tuning={tuning}
+                leftHanded={leftHanded}
+                size="md"
+                title={selectedChord}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+              <button
+                type="button"
+                className={styles.toggleBtn}
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={() => strumMidiNotes(activeVoicing.midiNotes)}
+              >
+                <Volume2 size={14} /> Strum
+              </button>
+
+              {inspectedVoicings.length > 1 && (
+                <button
+                  type="button"
+                  className={styles.toggleBtn}
+                  onClick={onCycleVoicing}
+                >
+                  Shape {voicingIdx + 1}/{inspectedVoicings.length}
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={styles.toggleBtn}
+                onClick={() => onSaveChordToCollection(activeVoicing)}
+                title="Save chord to Collections"
+                aria-label="Save chord to Collections"
+              >
+                <BookmarkPlus size={14} />
+              </button>
+            </div>
+          </>
+        ) : (
+          <p style={{ margin: 0, fontSize: 12, color: 'var(--c-muted)', lineHeight: 1.5 }}>
+            Click any chord in the sheet or timeline to inspect fingerings, hear alternate shapes, or bookmark it.
+          </p>
+        )}
+      </div>
+    </>
+  );
+}

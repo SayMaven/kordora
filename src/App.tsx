@@ -61,6 +61,7 @@ export function App() {
   const [focusMode, setFocusMode] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [paletteId, setPaletteId] = useState<PaletteId>('cobalt');
+  const [useCoverAccent, setUseCoverAccent] = useState(false);
   const [leftHanded, setLeftHanded] = useState(false);
   const [tuningId, setTuningId] = useState('standard');
   const [chordEngine, setChordEngine] = useState<ChordEngineOption>('btc-transformer');
@@ -137,6 +138,7 @@ export function App() {
               aiSetupPromptDismissed = val;
             }
             if (entry.key === 'theme' && (val === 'light' || val === 'dark')) setTheme(val);
+          if (entry.key === 'useCoverAccent' && typeof val === 'boolean') setUseCoverAccent(val);
             if (
               entry.key === 'paletteId' &&
               (val === 'cobalt' || val === 'sunburst' || val === 'emerald' || val === 'violet' || val === 'crimson')
@@ -236,6 +238,12 @@ export function App() {
   const handleChangePalette = (next: PaletteId) => {
     setPaletteId(next);
     void kordoraApi.saveSetting('paletteId', next);
+  };
+
+  const handleToggleCoverAccent = () => {
+    const next = !useCoverAccent;
+    setUseCoverAccent(next);
+    void kordoraApi.saveSetting('useCoverAccent', next);
   };
 
   const handleToggleLeftHanded = () => {
@@ -485,6 +493,8 @@ export function App() {
               song={activeSong}
               tuning={tuning}
               leftHanded={leftHanded}
+              theme={theme}
+              useCoverAccent={useCoverAccent}
               focusMode={focusMode}
               whisperModel={whisperModel}
               alignLanguage={alignLanguage}
@@ -526,6 +536,8 @@ export function App() {
               onToggleTheme={handleToggleTheme}
               paletteId={paletteId}
               onChangePalette={handleChangePalette}
+              useCoverAccent={useCoverAccent}
+              onToggleCoverAccent={handleToggleCoverAccent}
               leftHanded={leftHanded}
               onToggleLeftHanded={handleToggleLeftHanded}
               tuningId={tuningId}

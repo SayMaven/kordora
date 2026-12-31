@@ -11,7 +11,10 @@ describe('Kordora v0.2.0 App Shell', () => {
 
     // Open starter song in Song Studio
     fireEvent.click(starterSongBtn);
-    expect(await screen.findByText(/Sounding Key: G/)).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Play' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'AI & Sync' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Edit' })).toBeInTheDocument();
+    expect(screen.getByText(/Key G/)).toBeInTheDocument();
 
     // Navigate to Chord & Fret Lab
     fireEvent.click(screen.getByRole('button', { name: 'Chord & Fret Lab' }));
