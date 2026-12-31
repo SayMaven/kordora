@@ -756,6 +756,14 @@ fn words_to_romaji(words: &[JaWord]) -> String {
             {
                 Some("フタリ")
             }
+            ("一", Some(n)) if w.is("名詞", "数") && n.surface == "粒" => Some("ヒトツブ"),
+            ("二", Some(n)) if w.is("名詞", "数") && n.surface == "粒" => Some("フタツブ"),
+            ("一", Some(n)) if w.is("名詞", "数") && n.surface == "つ" => Some("ヒトツ"),
+            ("二", Some(n)) if w.is("名詞", "数") && n.surface == "つ" => Some("フタツ"),
+            ("一", Some(n)) if w.is("名詞", "数") && n.surface == "言" => Some("ヒトコト"),
+            ("二", Some(n)) if w.is("名詞", "数") && n.surface == "言" => Some("フタコト"),
+            ("一", Some(n)) if w.is("名詞", "数") && n.surface == "息" => Some("ヒトイキ"),
+            ("一", Some(n)) if w.is("名詞", "数") && n.surface == "声" => Some("ヒトコエ"),
             _ => None,
         };
         let reading = match counted {
@@ -1356,6 +1364,33 @@ mod tests {
         let out = rom("あと一粒の涙で");
         assert!(out.contains("一粒"), "should keep unknown kanji instead of dropping it: {out}");
         assert!(out.contains("涙"), "should keep unknown kanji instead of dropping it: {out}");
+    }
+
+    #[test]
+    fn native_japanese_counters_override_ipadic_split() {
+        let mk = |surface: &str, pos0: &str, pos1: &str, reading: &str| JaWord {
+            surface: surface.to_string(),
+            pos: (pos0.to_string(), pos1.to_string()),
+            form: String::new(),
+            reading: Some(reading.to_string()),
+        };
+        let hitotsubu = words_to_romaji(&[
+            mk("一", "名詞", "数", "イチ"),
+            mk("粒", "名詞", "接尾", "ツブ"),
+        ]);
+        assert_eq!(hitotsubu, "hitotsubu");
+
+        let hitokoto = words_to_romaji(&[
+            mk("一", "名詞", "数", "イチ"),
+            mk("言", "名詞", "一般", "ゲン"),
+        ]);
+        assert_eq!(hitokoto, "hitokoto");
+
+        let hitori = words_to_romaji(&[
+            mk("一", "名詞", "数", "イチ"),
+            mk("人", "名詞", "接尾", "ニン"),
+        ]);
+        assert_eq!(hitori, "hitori");
     }
 
     #[test]

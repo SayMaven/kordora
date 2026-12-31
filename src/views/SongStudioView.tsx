@@ -86,6 +86,68 @@ function lyricLineText(tokens: readonly { lyric: string }[]): string {
   return tokens.map((token) => token.lyric).join('').trim();
 }
 
+function charMoraWeight(ch: string): number {
+  if (/[\s、。・….,!?「」『』"'()-]/.test(ch)) return 0.25;
+  if (/[ぁぃぅぇぉゃゅょっゎァィゥェォャュョッヮー]/.test(ch)) return 0.5;
+  if (/[\u4e00-\u9faf\u3400-\u4dbf]/.test(ch)) return 2.0;
+  if (/[\u3040-\u30ff]/.test(ch)) return 1.0;
+  return 0.7;
+}
+
+function splitRomanizationAcrossTokens(
+  romanization: string | undefined,
+  tokens: readonly { lyric: string }[],
+): string[] {
+  if (!romanization || tokens.length === 0) return tokens.map(() => '');
+  const trimmed = romanization.trim();
+  if (!trimmed) return tokens.map(() => '');
+  if (tokens.length === 1) return [trimmed];
+
+  const weights = tokens.map((t) => {
+    const chars = Array.from(t.lyric);
+    if (chars.length === 0) return 0;
+    return chars.reduce((sum, ch) => sum + charMoraWeight(ch), 0);
+  });
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  if (totalWeight <= 0) {
+    return tokens.map((_, idx) => (idx === 0 ? trimmed : ''));
+  }
+
+  const romaChars = Array.from(trimmed);
+  const totalLen = romaChars.length;
+  const out: string[] = [];
+  let cursor = 0;
+  let accWeight = 0;
+
+  let lastNonEmpty = tokens.length - 1;
+  while (lastNonEmpty > 0 && weights[lastNonEmpty] === 0) lastNonEmpty--;
+
+  for (let i = 0; i < tokens.length; i++) {
+    if (weights[i] === 0) {
+      out.push('');
+      continue;
+    }
+    if (i === lastNonEmpty) {
+      out.push(romaChars.slice(cursor).join('').trim());
+      cursor = totalLen;
+      continue;
+    }
+    accWeight += weights[i];
+    const target = Math.min(totalLen, Math.max(cursor, Math.round((accWeight / totalWeight) * totalLen)));
+    let cut = target;
+    for (const d of [0, -1, 1, -2, 2]) {
+      const idx = target + d;
+      if (idx > cursor && idx < totalLen && romaChars[idx] === ' ') {
+        cut = idx + 1;
+        break;
+      }
+    }
+    out.push(romaChars.slice(cursor, cut).join('').trim());
+    cursor = cut;
+  }
+  return out;
+}
+
 function finiteNum(value: number | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -2534,6 +2596,10 @@ export function SongStudioView({
                     const romanization = line.romanization?.trim() || knownRomanization.get(lineText);
                     const tokenSpans =
                       isSweepLine && sweepWindow ? resolveTokenSweepSpans(line.tokens, sweepWindow) : null;
+                    const tokenRomaList =
+                      showRomanization && romanization && !chordsOnly
+                        ? splitRomanizationAcrossTokens(romanization, line.tokens)
+                        : null;
                     return (
                       <div
                         key={lineIdx}
@@ -2618,31 +2684,25 @@ export function SongStudioView({
                                     {tok.lyric}
                                   </span>
                                 )}
+                                {tokenRomaList && tokenRomaList[tokIdx] && (
+                                  <span
+                                    className={
+                                      sweepSpan
+                                        ? `${styles.romanizationToken} ${styles.karaokeActive}`
+                                        : styles.romanizationToken
+                                    }
+                                    style={sweepStyle}
+                                    data-karaoke-sweep={sweepSpan ? '1' : undefined}
+                                    data-sweep-start={sweepSpan ? sweepSpan.start : undefined}
+                                    data-sweep-end={sweepSpan ? sweepSpan.end : undefined}
+                                  >
+                                    {tokenRomaList[tokIdx]}
+                                  </span>
+                                )}
                               </span>
                             );
                           })}
                         </div>
-                        {showRomanization && romanization && !chordsOnly && (
-                          <div
-                            className={
-                              isSweepLine && sweepWindow
-                                ? `${styles.romanizationLine} ${styles.karaokeActive}`
-                                : styles.romanizationLine
-                            }
-                            style={
-                              isSweepLine && sweepWindow && !audioPlaying
-                                ? ({
-                                    '--sweep': `${tokenSweepPct(audioTime, sweepWindow).toFixed(2)}%`,
-                                  } as CSSProperties)
-                                : undefined
-                            }
-                            data-karaoke-sweep={isSweepLine && sweepWindow ? '1' : undefined}
-                            data-sweep-start={isSweepLine && sweepWindow ? sweepWindow.start : undefined}
-                            data-sweep-end={isSweepLine && sweepWindow ? sweepWindow.end : undefined}
-                          >
-                            {romanization}
-                          </div>
-                        )}
                       </div>
                     );
                   })
