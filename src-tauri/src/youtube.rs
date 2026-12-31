@@ -24,6 +24,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub struct MediaToolStatus {
     pub yt_dlp: bool,
     pub ffmpeg: bool,
+    pub ffprobe: bool,
+    pub ffmpeg_source: String,
     pub yt_dlp_version: String,
     pub yt_dlp_source: String,
     pub python: bool,
@@ -215,7 +217,21 @@ pub fn check_media_tools(app_data_dir: Option<&Path>) -> MediaToolStatus {
         _ => (false, String::new(), "missing".to_string()),
     };
 
+    let (_, ffmpeg_src) = resolve_tool_executable(app_data_dir, "ffmpeg");
     let ffmpeg = new_tool_command(app_data_dir, "ffmpeg")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let ffmpeg_source = if ffmpeg {
+        ffmpeg_src.to_string()
+    } else {
+        "missing".to_string()
+    };
+
+    let ffprobe = new_tool_command(app_data_dir, "ffprobe")
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -228,6 +244,8 @@ pub fn check_media_tools(app_data_dir: Option<&Path>) -> MediaToolStatus {
     MediaToolStatus {
         yt_dlp,
         ffmpeg,
+        ffprobe,
+        ffmpeg_source,
         yt_dlp_version,
         yt_dlp_source,
         python: py.python,
@@ -311,6 +329,267 @@ pub async fn download_yt_dlp(app_data_dir: &Path) -> KordoraResult<MediaToolStat
     }
     std::fs::rename(&tmp_path, &dest_path)?;
 
+    Ok(check_media_tools(Some(app_data_dir)))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FfmpegDownloadAsset {
+    url: &'static str,
+    archive_name: &'static str,
+    binaries: &'static [&'static str],
+}
+
+fn host_ffmpeg_target() -> (&'static str, &'static str) {
+    let os = if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "unknown"
+    };
+    let arch = if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else {
+        "unknown"
+    };
+    (os, arch)
+}
+
+fn ffmpeg_download_assets() -> KordoraResult<Vec<FfmpegDownloadAsset>> {
+    let (os, arch) = host_ffmpeg_target();
+    ffmpeg_download_assets_for(os, arch)
+}
+
+fn ffmpeg_download_assets_for(os: &str, arch: &str) -> KordoraResult<Vec<FfmpegDownloadAsset>> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok(vec![FfmpegDownloadAsset {
+            url: "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip",
+            archive_name: "ffmpeg-download.zip",
+            binaries: &["ffmpeg.exe", "ffprobe.exe"],
+        }]),
+        ("windows", "aarch64") => Ok(vec![FfmpegDownloadAsset {
+            url: "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-winarm64-gpl.zip",
+            archive_name: "ffmpeg-download.zip",
+            binaries: &["ffmpeg.exe", "ffprobe.exe"],
+        }]),
+        ("linux", "x86_64") => Ok(vec![FfmpegDownloadAsset {
+            url: "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz",
+            archive_name: "ffmpeg-download.tar.xz",
+            binaries: &["ffmpeg", "ffprobe"],
+        }]),
+        ("linux", "aarch64") => Ok(vec![FfmpegDownloadAsset {
+            url: "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linuxarm64-gpl.tar.xz",
+            archive_name: "ffmpeg-download.tar.xz",
+            binaries: &["ffmpeg", "ffprobe"],
+        }]),
+        // evermeet.cx getrelease zips are not arch-specific. Intel runs them
+        // natively; Apple Silicon runs them natively when the zip is universal,
+        // otherwise via Rosetta 2.
+        ("macos", "x86_64" | "aarch64") => Ok(vec![
+            FfmpegDownloadAsset {
+                url: "https://evermeet.cx/ffmpeg/getrelease/zip",
+                archive_name: "ffmpeg-download.zip",
+                binaries: &["ffmpeg"],
+            },
+            FfmpegDownloadAsset {
+                url: "https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip",
+                archive_name: "ffprobe-download.zip",
+                binaries: &["ffprobe"],
+            },
+        ]),
+        _ => Err(KordoraError::InvalidInput(format!(
+            "Unduhan FFmpeg otomatis belum tersedia untuk {os}/{arch}. Instal ffmpeg dan ffprobe secara manual."
+        ))),
+    }
+}
+
+fn find_file_recursive(dir: &Path, filename: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_file_recursive(&path, filename) {
+                return Some(found);
+            }
+        } else if path.file_name().and_then(|n| n.to_str()) == Some(filename) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn extract_ffmpeg_archive(archive_path: &Path, extract_dir: &Path) -> KordoraResult<()> {
+    if extract_dir.exists() {
+        let _ = std::fs::remove_dir_all(extract_dir);
+    }
+    std::fs::create_dir_all(extract_dir)?;
+
+    let tar_ok = new_command("tar")
+        .args([
+            "-xf",
+            &archive_path.to_string_lossy(),
+            "-C",
+            &extract_dir.to_string_lossy(),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    #[cfg(target_os = "windows")]
+    if !tar_ok {
+        let ps_script = format!(
+            "Expand-Archive -Path '{}' -DestinationPath '{}' -Force",
+            archive_path.to_string_lossy().replace('\'', "''"),
+            extract_dir.to_string_lossy().replace('\'', "''")
+        );
+        let ps_ok = new_command("powershell")
+            .args(["-NoProfile", "-Command", &ps_script])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ps_ok {
+            return Err(KordoraError::InvalidInput(
+                "Gagal mengekstrak arsip FFmpeg.".to_string(),
+            ));
+        }
+        return Ok(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    if !tar_ok {
+        return Err(KordoraError::InvalidInput(
+            "Gagal mengekstrak arsip FFmpeg dengan tar.".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+fn install_extracted_binary(source: &Path, dest: &Path) -> KordoraResult<()> {
+    if dest.exists() {
+        std::fs::remove_file(dest)?;
+    }
+    if std::fs::rename(source, dest).is_err() {
+        std::fs::copy(source, dest)?;
+        let _ = std::fs::remove_file(source);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok(())
+}
+
+fn emit_ffmpeg_progress(app: &AppHandle, stage: &str, percent: u8, message: impl Into<String>) {
+    let _ = app.emit(
+        "ffmpeg-download-progress",
+        YoutubeProgressEvent {
+            stage: stage.to_string(),
+            percent,
+            message: message.into(),
+        },
+    );
+}
+
+async fn download_archive_file(url: &str, dest: &Path) -> KordoraResult<()> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .user_agent("Kordora/0.1 (https://github.com/SayMaven/kordora)")
+        .build()
+        .map_err(|e| KordoraError::InvalidInput(format!("HTTP client error: {e}")))?;
+
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal mengunduh FFmpeg: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(KordoraError::InvalidInput(format!(
+            "Gagal mengunduh FFmpeg (HTTP {})",
+            resp.status()
+        )));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| KordoraError::InvalidInput(format!("Gagal membaca unduhan FFmpeg: {e}")))?;
+    if bytes.len() < 100_000 {
+        return Err(KordoraError::InvalidInput(
+            "File unduhan FFmpeg tidak valid atau korup".to_string(),
+        ));
+    }
+    std::fs::write(dest, &bytes)?;
+    Ok(())
+}
+
+pub async fn download_ffmpeg(app: &AppHandle, app_data_dir: &Path) -> KordoraResult<MediaToolStatus> {
+    let assets = ffmpeg_download_assets()?;
+    let bin_dir = app_data_dir.join("bin");
+    std::fs::create_dir_all(&bin_dir)?;
+    let extract_root = bin_dir.join(".ffmpeg-extract");
+    if extract_root.exists() {
+        let _ = std::fs::remove_dir_all(&extract_root);
+    }
+    std::fs::create_dir_all(&extract_root)?;
+
+    emit_ffmpeg_progress(app, "download", 5, "Downloading FFmpeg...");
+
+    let install_result: KordoraResult<()> = async {
+        let mut found: Vec<(PathBuf, &str)> = Vec::new();
+        let total = assets.len().max(1);
+        for (index, asset) in assets.iter().enumerate() {
+            let span = 70 / total as u8;
+            let base = 10 + (index as u8).saturating_mul(span);
+            let label = asset.binaries.join(", ");
+            emit_ffmpeg_progress(
+                app,
+                "download",
+                base,
+                format!("Downloading {label}..."),
+            );
+            let archive_path = bin_dir.join(asset.archive_name);
+            download_archive_file(asset.url, &archive_path).await?;
+
+            emit_ffmpeg_progress(
+                app,
+                "extract",
+                base.saturating_add(span / 2),
+                format!("Extracting {label}..."),
+            );
+            let extract_dir = extract_root.join(asset.archive_name.replace('.', "_"));
+            extract_ffmpeg_archive(&archive_path, &extract_dir)?;
+            for binary in asset.binaries {
+                let path = find_file_recursive(&extract_dir, binary).ok_or_else(|| {
+                    KordoraError::InvalidInput(format!(
+                        "Binary {binary} tidak ditemukan di dalam arsip FFmpeg."
+                    ))
+                })?;
+                found.push((path, *binary));
+            }
+        }
+
+        emit_ffmpeg_progress(app, "install", 88, "Installing ffmpeg and ffprobe...");
+        for (source, name) in &found {
+            install_extracted_binary(source, &bin_dir.join(name))?;
+        }
+        Ok(())
+    }
+    .await;
+
+    for asset in &assets {
+        let _ = std::fs::remove_file(bin_dir.join(asset.archive_name));
+    }
+    let _ = std::fs::remove_dir_all(&extract_root);
+    install_result?;
+
+    emit_ffmpeg_progress(app, "done", 100, "FFmpeg is ready.");
     Ok(check_media_tools(Some(app_data_dir)))
 }
 
@@ -647,7 +926,6 @@ pub fn import_youtube_song(
     })?;
 
     emit_progress(app, "analyzing", 78, "Menganalisis BPM, Key & Chord...");
-    let app_data_dir = media_root.parent().unwrap_or(media_root);
     let final_record = match crate::analyzer::analyze_and_update_song(
         app,
         db,
@@ -656,7 +934,10 @@ pub fn import_youtube_song(
         false,
     ) {
         Ok(analyzed) => analyzed,
-        Err(_) => saved,
+        Err(err) => {
+            eprintln!("[kordora] YouTube post-import analysis failed for {song_id}: {err}");
+            saved
+        }
     };
 
     emit_progress(app, "done", 100, "Audio & chord siap di Song Studio!");
@@ -674,5 +955,58 @@ mod tests {
         assert!(!is_valid_youtube_url("https://example.com/audio.mp3"));
         assert!(!is_valid_youtube_url("file:///etc/passwd"));
         assert!(!is_valid_youtube_url("not-a-url"));
+    }
+
+    #[test]
+    fn ffmpeg_download_assets_return_expected_binary_names() {
+        let host = ffmpeg_download_assets().expect("host platform should have an FFmpeg asset");
+        let host_names: Vec<&str> = host.iter().flat_map(|asset| asset.binaries.iter().copied()).collect();
+        #[cfg(target_os = "windows")]
+        assert_eq!(host_names, ["ffmpeg.exe", "ffprobe.exe"]);
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(host_names, ["ffmpeg", "ffprobe"]);
+
+        let win64 = ffmpeg_download_assets_for("windows", "x86_64").unwrap();
+        assert_eq!(win64.len(), 1);
+        assert_eq!(
+            win64[0].url,
+            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip"
+        );
+        assert_eq!(win64[0].binaries, &["ffmpeg.exe", "ffprobe.exe"][..]);
+
+        let win_arm = ffmpeg_download_assets_for("windows", "aarch64").unwrap();
+        assert_eq!(
+            win_arm[0].url,
+            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-winarm64-gpl.zip"
+        );
+        assert_eq!(win_arm[0].binaries, &["ffmpeg.exe", "ffprobe.exe"][..]);
+
+        let linux64 = ffmpeg_download_assets_for("linux", "x86_64").unwrap();
+        assert_eq!(
+            linux64[0].url,
+            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz"
+        );
+        assert_eq!(linux64[0].binaries, &["ffmpeg", "ffprobe"][..]);
+
+        let linux_arm = ffmpeg_download_assets_for("linux", "aarch64").unwrap();
+        assert_eq!(
+            linux_arm[0].url,
+            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linuxarm64-gpl.tar.xz"
+        );
+        assert_eq!(linux_arm[0].binaries, &["ffmpeg", "ffprobe"][..]);
+
+        for arch in ["x86_64", "aarch64"] {
+            let macos = ffmpeg_download_assets_for("macos", arch).unwrap();
+            assert_eq!(macos.len(), 2);
+            assert_eq!(macos[0].url, "https://evermeet.cx/ffmpeg/getrelease/zip");
+            assert_eq!(macos[0].binaries, &["ffmpeg"][..]);
+            assert_eq!(
+                macos[1].url,
+                "https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip"
+            );
+            assert_eq!(macos[1].binaries, &["ffprobe"][..]);
+        }
+
+        assert!(ffmpeg_download_assets_for("freebsd", "x86_64").is_err());
     }
 }
