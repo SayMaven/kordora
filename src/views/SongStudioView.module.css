@@ -532,16 +532,66 @@
 
 .lyricLine {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  row-gap: 10px;
-  column-gap: 4px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
   line-height: 1.5;
   font-size: 15px;
   padding: 6px 10px;
   border-left: 3px solid transparent;
   border-radius: var(--r-sm);
   transition: background 120ms ease, border-color 120ms ease;
+}
+
+.lyricTokens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  row-gap: 10px;
+  column-gap: 4px;
+  width: 100%;
+}
+
+.romanizationLine {
+  width: 100%;
+  padding-left: 2px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--c-muted);
+  letter-spacing: 0.01em;
+}
+
+.lyricMetaRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.unisonCredit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--c-muted);
+}
+
+.unisonLink {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--c-accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.unisonLink:hover {
+  color: var(--c-ink);
 }
 
 .lyricLineActive {

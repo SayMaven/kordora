@@ -21,6 +21,7 @@ import {
   kordoraApi,
   type AppInfo,
   type MediaToolStatus,
+  type RomanizationDictStatus,
   type StorageCacheInfo,
 } from '../lib/kordoraApi';
 import styles from './SettingsView.module.css';
@@ -278,20 +279,23 @@ export function SettingsView({
   const [downloadProgress, setDownloadProgress] = useState<{ percent: number; message: string } | null>(
     null,
   );
+  const [romaDict, setRomaDict] = useState<RomanizationDictStatus | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadCacheInfo = async (forceRefresh = false) => {
     setLoadingCache(true);
     setErrorMsg(null);
     try {
-      const [info, tools, appMeta] = await Promise.all([
+      const [info, tools, appMeta, dict] = await Promise.all([
         kordoraApi.getStorageCacheInfo(forceRefresh),
         kordoraApi.checkMediaTools(forceRefresh),
         kordoraApi.getAppInfo(),
+        kordoraApi.checkRomanizationDict().catch(() => null),
       ]);
       setCacheInfo(info);
       setMediaTools(tools);
       setAppInfo(appMeta);
+      setRomaDict(dict);
       if (info) {
         setCachePathInput(info.modelCacheDir);
         setMediaPathInput(info.mediaCacheDir);
@@ -341,6 +345,42 @@ export function SettingsView({
       const updated = await kordoraApi.deleteAiModel(modelKey);
       setCacheInfo(updated);
       onNotify(`${label} removed from local cache.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDownloadRomanizationDict = async () => {
+    setBusyKey('dl:unidic');
+    setDownloadProgress({ percent: 5, message: 'Preparing UniDic download...' });
+    setErrorMsg(null);
+    const unlisten = await kordoraApi.listenRomanizationDownloadProgress((evt) => {
+      setDownloadProgress({ percent: evt.percent, message: evt.message });
+    });
+    try {
+      const status = await kordoraApi.downloadRomanizationDict();
+      setRomaDict(status);
+      onNotify(
+        `Romanization dictionary installed · ${status.entryCount.toLocaleString()} entries.`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      unlisten();
+      setBusyKey(null);
+      setDownloadProgress(null);
+    }
+  };
+
+  const handleDeleteRomanizationDict = async () => {
+    setBusyKey('rm:unidic');
+    setErrorMsg(null);
+    try {
+      const status = await kordoraApi.deleteRomanizationDict();
+      setRomaDict(status);
+      onNotify('Romanization dictionary removed.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1070,6 +1110,63 @@ export function SettingsView({
                       </div>
                     )}
 
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          Romanization Dictionary (UniDic)
+                          {romaDict?.installed ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} />
+                              Installed · {romaDict.entryCount.toLocaleString()} entries
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
+                              Optional
+                            </span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>
+                          Optional kanji readings for offline Japanese romanization. Japanese Kana
+                          &amp; Korean Hangul work offline without any download.
+                        </span>
+                        {busyKey === 'dl:unidic' && downloadProgress && (
+                          <>
+                            <span className={styles.settingHint}>
+                              {downloadProgress.message} · {downloadProgress.percent}%
+                            </span>
+                            <div className={styles.progressBar} aria-hidden="true">
+                              <div
+                                className={styles.progressFill}
+                                style={{
+                                  width: `${Math.min(100, Math.max(4, downloadProgress.percent))}%`,
+                                }}
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <div className={styles.btnRow}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${romaDict?.installed ? styles.btnSm : styles.btnPrimary}`}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDownloadRomanizationDict()}
+                        >
+                          <Download size={14} />
+                          {busyKey === 'dl:unidic' ? 'Downloading...' : 'Download Dictionary'}
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSm}`}
+                          disabled={busyKey !== null || !romaDict?.installed}
+                          onClick={() => void handleDeleteRomanizationDict()}
+                        >
+                          <Trash2 size={13} />
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+
                     {/* 5. yt-dlp & ffmpeg Media Tools */}
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
@@ -1503,7 +1600,7 @@ export function SettingsView({
                       <h2 className={styles.sectionTitle}>
                         {appInfo?.name ?? 'Kordora'}{' '}
                         <span className={`${styles.badge} ${styles.badgeAccent}`} style={{ marginLeft: 6 }}>
-                          v{appInfo?.version ?? '0.1.0'}
+                          v{appInfo?.version ?? '0.2.0'}
                         </span>
                       </h2>
                       <p className={styles.sectionSub}>

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
 
-describe('Kordora v0.1.0 App Shell', () => {
+describe('Kordora v0.2.0 App Shell', () => {
   it('boots with starter songs, switches between Studio and Chord Lab, and toggles Left-Handed mode', async () => {
     render(<App />);
 
