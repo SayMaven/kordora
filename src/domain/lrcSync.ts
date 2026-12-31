@@ -137,8 +137,23 @@ function buildTokensForLine(
   const estimatedVocalSpan = Math.max(2.0, totalWeight * 0.42);
   const span = Math.min(rawSpan, Math.max(estimatedVocalSpan, lastChordOffset + 0.45));
 
+  const isLatinWordChar = (ch: string) => /[A-Za-zÀ-ÖØ-öø-ÿ0-9'’-]/.test(ch);
+
+  const snapOutsideLatinWord = (idx: number, preferForward = false): number => {
+    if (idx <= 0 || idx >= totalChars) return idx;
+    if (!isLatinWordChar(chars[idx]) || !isLatinWordChar(chars[idx - 1])) return idx;
+    let start = idx;
+    while (start > 0 && isLatinWordChar(chars[start - 1])) start--;
+    let end = idx;
+    while (end < totalChars && isLatinWordChar(chars[end])) end++;
+    if (preferForward) return end;
+    return idx - start <= end - idx ? start : end;
+  };
+
   const snapToWordStart = (idx: number): number => {
-    if (!isWordDelimited || wordStarts.length === 0) return idx;
+    if (!isWordDelimited || wordStarts.length === 0) {
+      return snapOutsideLatinWord(idx);
+    }
     let best = wordStarts[0];
     let bestDist = Math.abs(idx - best);
     for (let k = 1; k < wordStarts.length; k++) {
@@ -161,14 +176,16 @@ function buildTokensForLine(
     return { charIdx, chord: evt.chord, start: evt.start, end: evt.end };
   });
 
-  // Deduplicate exact same charIdx by nudging forward to the next word start (or char for CJK)
+  // Deduplicate exact same charIdx by nudging forward to the next word start (or char for CJK,
+  // never landing inside a Latin word on mixed Japanese + English lines).
   for (let i = 1; i < placements.length; i++) {
     if (placements[i].charIdx <= placements[i - 1].charIdx) {
       if (isWordDelimited) {
         const nextWord = wordStarts.find((ws) => ws > placements[i - 1].charIdx);
         placements[i].charIdx = nextWord !== undefined ? nextWord : totalChars;
       } else {
-        placements[i].charIdx = Math.min(totalChars, placements[i - 1].charIdx + 1);
+        const nudged = Math.min(totalChars, placements[i - 1].charIdx + 1);
+        placements[i].charIdx = snapOutsideLatinWord(nudged, true);
       }
     }
   }

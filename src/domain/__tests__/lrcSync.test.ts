@@ -502,4 +502,19 @@ describe('syncTimedLyricsWithTimeline', () => {
     expect(meta.unisonCredit?.videoId).toBe('abc');
     expect(meta.timedLyrics).toEqual([]);
   });
+
+  it('never splits inside a Latin word on mixed Japanese + English lines', () => {
+    const lines = parseLrc('[01:32.00]煌きを見つけて shooting star');
+    const timeline: TimelineChordEvent[] = [
+      evt(92.0, 95.0, 'D7'),
+      evt(95.0, 99.0, 'G'),
+    ];
+    const sections = pairLyricsWithTimeline(lines, timeline);
+    const lyricTokens = sections.flatMap((s) => s.lines).flatMap((l) => l.tokens);
+    expect(lyricTokens.map((t) => t.lyric).join('')).toBe('煌きを見つけて shooting star');
+    for (const tok of lyricTokens) {
+      expect(tok.lyric).not.toMatch(/sh$/i);
+      expect(tok.lyric).not.toMatch(/^ooting/i);
+    }
+  });
 });
