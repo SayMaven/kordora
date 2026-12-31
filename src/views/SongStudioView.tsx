@@ -1335,8 +1335,15 @@ export function SongStudioView({
     setQuickEditChord(shownNext);
   };
 
-  const applyLyricsToSong = async (payload: LyricsApplyPayload) => {
+  const applyLyricsToSong = async (
+    payload: LyricsApplyPayload,
+    overrideOffsetMs?: number,
+  ) => {
     if (!song) return;
+    const effectiveOffsetMs = overrideOffsetMs ?? lyricOffsetMs;
+    if (overrideOffsetMs !== undefined) {
+      setLyricOffsetMs(overrideOffsetMs);
+    }
     const syncedLrc = payload.syncedLrc?.trim() ? payload.syncedLrc : null;
     const plainLyrics = payload.plainLyrics ?? null;
     const timedLines = payload.timedLines ?? [];
@@ -1354,10 +1361,10 @@ export function SongStudioView({
         meta: {
           ...song.meta,
           syncedLrc: syncedLrc ?? undefined,
-          lyricOffsetMs,
+          lyricOffsetMs: effectiveOffsetMs,
           ...lyricsMeta,
         },
-        sections: syncTimedLyricsWithTimeline(timedLines, song.timeline, lyricOffsetMs),
+        sections: syncTimedLyricsWithTimeline(timedLines, song.timeline, effectiveOffsetMs),
       });
       setViewLayout('sheet');
       return;
@@ -1368,7 +1375,7 @@ export function SongStudioView({
       if (parsedLrc.length > 0) {
         const pairedSections =
           song.timeline.length > 0
-            ? pairLyricsWithTimeline(parsedLrc, song.timeline, lyricOffsetMs)
+            ? pairLyricsWithTimeline(parsedLrc, song.timeline, effectiveOffsetMs)
             : parsedLrc.map((l) => ({
                 name: 'Lyrics',
                 instrumental: false,
@@ -1379,7 +1386,7 @@ export function SongStudioView({
           meta: {
             ...song.meta,
             syncedLrc,
-            lyricOffsetMs,
+            lyricOffsetMs: effectiveOffsetMs,
             ...lyricsMeta,
           },
           sections: pairedSections,
@@ -1428,11 +1435,14 @@ export function SongStudioView({
         alignLanguage === 'auto' ? undefined : alignLanguage,
       );
       setManualLrcText(res.syncedLrc);
-      await applyLyricsToSong({
-        syncedLrc: res.syncedLrc,
-        source: 'whisper',
-        syncType: 'line',
-      });
+      await applyLyricsToSong(
+        {
+          syncedLrc: res.syncedLrc,
+          source: 'whisper',
+          syncType: 'line',
+        },
+        0,
+      );
       setLyricsModalOpen(false);
     } catch (err) {
       setLyricsSearchError(formatFriendlyError(err));
@@ -2582,7 +2592,12 @@ export function SongStudioView({
               showLyricOffset={viewLayout === 'sheet'}
               lyricOffsetMs={lyricOffsetMs}
               savedLyricOffsetMs={song.meta.lyricOffsetMs ?? 0}
-              onChangeLyricOffsetMs={(delta) => setLyricOffsetMs((ms) => ms + delta)}
+              onChangeLyricOffsetMs={(delta) =>
+                setLyricOffsetMs((ms) => Math.max(-15000, Math.min(15000, ms + delta)))
+              }
+              onSetLyricOffsetMs={(value) =>
+                setLyricOffsetMs(Math.max(-15000, Math.min(15000, Math.round(value))))
+              }
               onSaveLyricOffset={() => {
                 void onSaveSongEdit(songId, {
                   ...song,

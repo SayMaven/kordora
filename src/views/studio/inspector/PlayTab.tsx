@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { BookmarkPlus, Volume2, X } from 'lucide-react';
 import { ChordDiagramSvg } from '../../../components/ChordDiagramSvg';
 import { Badge, Button } from '../../../components/ui';
@@ -17,6 +18,7 @@ interface PlayTabProps {
   lyricOffsetMs: number;
   savedLyricOffsetMs: number;
   onChangeLyricOffsetMs: (delta: number) => void;
+  onSetLyricOffsetMs: (value: number) => void;
   onSaveLyricOffset: () => void;
   selectedChord: string | null;
   activeVoicing: ChordVoicing | null;
@@ -41,6 +43,7 @@ export function PlayTab({
   lyricOffsetMs,
   savedLyricOffsetMs,
   onChangeLyricOffsetMs,
+  onSetLyricOffsetMs,
   onSaveLyricOffset,
   selectedChord,
   activeVoicing,
@@ -52,6 +55,27 @@ export function PlayTab({
   tuning,
   leftHanded,
 }: PlayTabProps) {
+  const [offsetDraft, setOffsetDraft] = useState(String(lyricOffsetMs));
+
+  useEffect(() => {
+    setOffsetDraft(String(lyricOffsetMs));
+  }, [lyricOffsetMs]);
+
+  const commitOffsetDraft = () => {
+    const trimmed = offsetDraft.trim();
+    if (!trimmed || trimmed === '-' || trimmed === '+') {
+      setOffsetDraft(String(lyricOffsetMs));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setOffsetDraft(String(lyricOffsetMs));
+      return;
+    }
+    const clamped = Math.max(-15000, Math.min(15000, Math.round(parsed)));
+    onSetLyricOffsetMs(clamped);
+    setOffsetDraft(String(clamped));
+  };
   return (
     <>
       <div className={styles.inspectorCard}>
@@ -125,7 +149,7 @@ export function PlayTab({
         {hasSyncedLyrics && showLyricOffset && (
           <div className={styles.inspectorRow}>
             <span>Lyrics Offset</span>
-            <div className={styles.pillControl}>
+            <div className={styles.pillControl} style={{ gap: 2 }}>
               <button
                 type="button"
                 className={styles.stepBtn}
@@ -134,8 +158,43 @@ export function PlayTab({
               >
                 -
               </button>
-              <span className="mono" style={{ minWidth: 50, textAlign: 'center' }}>
-                {lyricOffsetMs >= 0 ? `+${lyricOffsetMs}` : lyricOffsetMs}ms
+              <input
+                type="number"
+                step={50}
+                min={-15000}
+                max={15000}
+                value={offsetDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setOffsetDraft(raw);
+                  const num = Number(raw);
+                  if (raw.trim() !== '' && raw !== '-' && Number.isFinite(num)) {
+                    onSetLyricOffsetMs(num);
+                  }
+                }}
+                onBlur={commitOffsetDraft}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitOffsetDraft();
+                    e.currentTarget.blur();
+                  }
+                }}
+                aria-label="Lyrics offset in milliseconds"
+                className="mono"
+                style={{
+                  width: 58,
+                  height: 24,
+                  padding: '0 4px',
+                  border: '1px solid var(--c-border)',
+                  borderRadius: 'var(--r-sm)',
+                  background: 'var(--c-canvas)',
+                  color: 'var(--c-ink)',
+                  fontSize: 12,
+                  textAlign: 'center',
+                }}
+              />
+              <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
+                ms
               </span>
               <button
                 type="button"
@@ -147,6 +206,17 @@ export function PlayTab({
               </button>
             </div>
           </div>
+        )}
+
+        {hasSyncedLyrics && showLyricOffset && lyricOffsetMs !== 0 && (
+          <button
+            type="button"
+            className={styles.toggleBtn}
+            style={{ width: '100%', justifyContent: 'center', height: 26, fontSize: 11.5 }}
+            onClick={() => onSetLyricOffsetMs(0)}
+          >
+            Reset Offset to 0ms
+          </button>
         )}
 
         {hasSyncedLyrics && lyricOffsetMs !== savedLyricOffsetMs && (
