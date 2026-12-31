@@ -68,6 +68,9 @@ pub fn run() {
             commands::check_romanization_dict,
             commands::download_romanization_dict,
             commands::delete_romanization_dict,
+            commands::check_pinyin_dict,
+            commands::download_pinyin_dict,
+            commands::delete_pinyin_dict,
             commands::romanize_lyric_lines,
             commands::romanize_token_lines,
         ])
