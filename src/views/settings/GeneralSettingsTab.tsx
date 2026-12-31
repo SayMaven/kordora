@@ -20,6 +20,7 @@ interface GeneralSettingsTabProps {
   leftHanded: boolean;
   onToggleLeftHanded: () => void;
   tuningControl: React.ReactNode;
+  matchesQuery: (text: string) => boolean;
 }
 
 export function GeneralSettingsTab({
@@ -33,132 +34,163 @@ export function GeneralSettingsTab({
   leftHanded,
   onToggleLeftHanded,
   tuningControl,
+  matchesQuery,
 }: GeneralSettingsTabProps) {
+  const showTheme = matchesQuery('Theme Mode light dark Warm Studio Paper Midnight Amp');
+  const showPalette =
+    Boolean(onChangePalette) &&
+    matchesQuery('Studio Accent Palette color Cobalt Sunburst Emerald Violet Crimson');
+  const showCoverAccent =
+    Boolean(onToggleCoverAccent) &&
+    matchesQuery('From the Cover Studio Accent album cover color');
+  const showAppearance = showTheme || showPalette || showCoverAccent;
+
+  const showLeftHanded = matchesQuery('Left-Handed Diagrams mirror fretboard');
+  const showTuning = matchesQuery('Default Guitar Tuning strings standard drop');
+  const showGuitar = showLeftHanded || showTuning;
+
+  if (!showAppearance && !showGuitar) return null;
+
   return (
-    <section className={styles.section}>
-      <div className={styles.sectionHeader}>
-        <div>
-          <h2 className={styles.sectionTitle}>Appearance &amp; Guitar Defaults</h2>
-          <p className={styles.sectionDesc}>
-            Customize theme mode, curated OKLCH accent palette, handedness, and default tuning.
-          </p>
-        </div>
-      </div>
-
-      <div className={styles.rowList}>
-        <div className={styles.settingRow}>
-          <div className={styles.settingInfo}>
-            <span className={styles.settingLabel}>Theme Mode</span>
-            <span className={styles.settingHint}>
-              Warm Studio Paper for bright rooms or Midnight Amp for low-light practice.
-            </span>
-          </div>
-          <div className={styles.segmented} role="group" aria-label="Theme Mode">
-            <button
-              type="button"
-              className={`${styles.segBtn} ${theme === 'light' ? styles.segBtnActive : ''}`}
-              onClick={() => theme !== 'light' && onToggleTheme()}
-            >
-              <Sun size={14} />
-              Light
-            </button>
-            <button
-              type="button"
-              className={`${styles.segBtn} ${theme === 'dark' ? styles.segBtnActive : ''}`}
-              onClick={() => theme !== 'dark' && onToggleTheme()}
-            >
-              <Moon size={14} />
-              Dark
-            </button>
-          </div>
-        </div>
-
-        {onChangePalette && (
-          <div className={styles.settingRowStack}>
-            <div className={styles.settingInfo}>
-              <span className={styles.settingLabel}>Studio Accent Palette</span>
-              <span className={styles.settingHint}>
-                Curated perceptual OKLCH accents calibrated for readable text and clear fretboard root markers.
-              </span>
+    <>
+      {showAppearance && (
+        <section className={styles.section}>
+          <div className={styles.sectionHeader}>
+            <div>
+              <h2 className={styles.sectionTitle}>Appearance</h2>
+              <p className={styles.sectionDesc}>Theme mode and accent colors.</p>
             </div>
-            <div className={styles.paletteGrid} role="radiogroup" aria-label="Studio Accent Palette">
-              {palettes.map((p) => {
-                const active = paletteId === p.id;
-                return (
+          </div>
+
+          <div className={styles.rowList}>
+            {showTheme && (
+              <div className={styles.settingRow}>
+                <div className={styles.settingInfo}>
+                  <span className={styles.settingLabel}>Theme Mode</span>
+                  <span className={styles.settingHint}>Warm Paper (light) or Midnight Amp (dark).</span>
+                </div>
+                <div className={styles.segmented} role="group" aria-label="Theme Mode">
                   <button
-                    key={p.id}
                     type="button"
-                    role="radio"
-                    aria-checked={active}
-                    className={`${styles.paletteCard} ${active ? styles.paletteCardActive : ''}`}
-                    onClick={() => onChangePalette(p.id)}
+                    className={`${styles.segBtn} ${theme === 'light' ? styles.segBtnActive : ''}`}
+                    onClick={() => theme !== 'light' && onToggleTheme()}
                   >
-                    <span className={styles.paletteDots} aria-hidden="true">
-                      <span
-                        className={styles.paletteDot}
-                        style={{ background: p.accentPreview }}
-                      />
-                      <span
-                        className={styles.paletteDot}
-                        style={{ background: p.rootPreview }}
-                      />
-                    </span>
-                    <span>{p.label}</span>
+                    <Sun size={14} />
+                    Light
                   </button>
-                );
-              })}
+                  <button
+                    type="button"
+                    className={`${styles.segBtn} ${theme === 'dark' ? styles.segBtnActive : ''}`}
+                    onClick={() => theme !== 'dark' && onToggleTheme()}
+                  >
+                    <Moon size={14} />
+                    Dark
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showPalette && onChangePalette && (
+              <div className={styles.settingRowStack}>
+                <div className={styles.settingInfo}>
+                  <span className={styles.settingLabel}>Accent Palette</span>
+                  <span className={styles.settingHint}>OKLCH accents calibrated for readable text.</span>
+                </div>
+                <div className={styles.paletteGrid} role="radiogroup" aria-label="Studio Accent Palette">
+                  {palettes.map((p) => {
+                    const active = paletteId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`${styles.paletteCard} ${active ? styles.paletteCardActive : ''}`}
+                        onClick={() => onChangePalette(p.id)}
+                      >
+                        <span className={styles.paletteDots} aria-hidden="true">
+                          <span
+                            className={styles.paletteDot}
+                            style={{ background: p.accentPreview, width: 14, height: 14 }}
+                          />
+                          <span
+                            className={styles.paletteDot}
+                            style={{ background: p.rootPreview, width: 14, height: 14 }}
+                          />
+                        </span>
+                        <span>{p.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {showCoverAccent && onToggleCoverAccent && (
+              <div className={styles.settingRow}>
+                <div className={styles.settingInfo}>
+                  <span className={styles.settingLabel}>From the Cover</span>
+                  <span className={styles.settingHint}>
+                    Use a contrast-safe accent from album art inside Song Studio only.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={useCoverAccent}
+                  className={`${styles.switch} ${useCoverAccent ? styles.switchOn : ''}`}
+                  onClick={onToggleCoverAccent}
+                  title="Toggle cover accent in Song Studio"
+                >
+                  <span className={styles.switchThumb} />
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {showGuitar && (
+        <section className={styles.section}>
+          <div className={styles.sectionHeader}>
+            <div>
+              <h2 className={styles.sectionTitle}>Guitar Defaults</h2>
+              <p className={styles.sectionDesc}>Initial diagram orientation and tuning.</p>
             </div>
           </div>
-        )}
 
-        {onToggleCoverAccent && (
-          <div className={styles.settingRow}>
-            <div className={styles.settingInfo}>
-              <span className={styles.settingLabel}>From the Cover (Studio Accent)</span>
-              <span className={styles.settingHint}>
-                Extract a contrast-safe OKLCH accent color from each song&apos;s album cover inside Song Studio. Backgrounds and lyrics stay on your base theme.
-              </span>
-            </div>
-            <button
-              type="button"
-              className={`${styles.btn} ${useCoverAccent ? styles.btnPrimary : ''}`}
-              onClick={onToggleCoverAccent}
-              aria-pressed={useCoverAccent}
-            >
-              {useCoverAccent ? 'ON' : 'OFF'}
-            </button>
-          </div>
-        )}
+          <div className={styles.rowList}>
+            {showLeftHanded && (
+              <div className={styles.settingRow}>
+                <div className={styles.settingInfo}>
+                  <span className={styles.settingLabel}>Left-Handed Diagrams</span>
+                  <span className={styles.settingHint}>Mirror chord diagrams and fretboards.</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={leftHanded}
+                  className={`${styles.switch} ${leftHanded ? styles.switchOn : ''}`}
+                  onClick={onToggleLeftHanded}
+                  title="Toggle left-handed mode"
+                >
+                  <span className={styles.switchThumb} />
+                </button>
+              </div>
+            )}
 
-        <div className={styles.settingRow}>
-          <div className={styles.settingInfo}>
-            <span className={styles.settingLabel}>Left-Handed Diagrams</span>
-            <span className={styles.settingHint}>
-              Mirror chord diagrams and interactive fretboards for left-handed players.
-            </span>
+            {showTuning && (
+              <div className={styles.settingRow}>
+                <div className={styles.settingInfo}>
+                  <span className={styles.settingLabel}>Default Tuning</span>
+                  <span className={styles.settingHint}>Applied in Song Studio and Chord Lab.</span>
+                </div>
+                <div className={styles.controlBox}>{tuningControl}</div>
+              </div>
+            )}
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={leftHanded}
-            className={`${styles.switch} ${leftHanded ? styles.switchOn : ''}`}
-            onClick={onToggleLeftHanded}
-            title="Toggle left-handed mode"
-          >
-            <span className={styles.switchThumb} />
-          </button>
-        </div>
-
-        <div className={styles.settingRow}>
-          <div className={styles.settingInfo}>
-            <span className={styles.settingLabel}>Default Guitar Tuning</span>
-            <span className={styles.settingHint}>
-              Initial string tuning applied in Song Studio and Chord Lab.
-            </span>
-          </div>
-          <div className={styles.controlBox}>{tuningControl}</div>
-        </div>
-      </div>
-    </section>
+        </section>
+      )}
+    </>
   );
 }

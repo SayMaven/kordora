@@ -3,16 +3,14 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  Cpu,
+  Circle,
   Download,
   FolderOpen,
-  HardDrive,
-  Info,
   RefreshCw,
-  Sliders,
+  Search,
   Trash2,
-  Wrench,
 } from 'lucide-react';
+import { Button, EmptyState, Modal } from '../components/ui';
 import { TUNING_PRESETS } from '../domain/constants';
 import type { PaletteId } from '../App';
 import {
@@ -23,7 +21,6 @@ import {
   type StorageCacheInfo,
 } from '../lib/kordoraApi';
 import { GeneralSettingsTab } from './settings/GeneralSettingsTab';
-import { MediaToolsSettingsTab } from './settings/MediaToolsSettingsTab';
 import { AboutSettingsTab } from './settings/AboutSettingsTab';
 import styles from './SettingsView.module.css';
 
@@ -31,7 +28,7 @@ export type ChordEngineOption = 'btc-transformer' | 'crema-onnx' | 'dsp-fallback
 export type BtcVocaOption = 'large' | 'small';
 export type WhisperModelOption = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3' | 'turbo';
 export type AlignLanguageOption = 'auto' | 'id' | 'ja' | 'en';
-type SettingsTab = 'general' | 'models' | 'tools' | 'storage' | 'about';
+type SettingsTab = 'general' | 'ai' | 'storage' | 'about';
 
 interface SettingsViewProps {
   theme: 'light' | 'dark';
@@ -274,6 +271,12 @@ export function SettingsView({
   onNotify,
 }: SettingsViewProps) {
   const [tab, setTab] = useState<SettingsTab>('general');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [pendingClear, setPendingClear] = useState<{
+    target: 'models' | 'stems' | 'tmp' | 'all';
+    label: string;
+    sizeText: string;
+  } | null>(null);
   const [cacheInfo, setCacheInfo] = useState<StorageCacheInfo | null>(null);
   const [mediaTools, setMediaTools] = useState<MediaToolStatus | null>(null);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
@@ -526,143 +529,279 @@ export function SettingsView({
     }),
   );
 
+  const q = searchQuery.trim().toLowerCase();
+  const isSearching = q.length > 0;
+  const matchesQuery = (text: string) => !isSearching || text.toLowerCase().includes(q);
+  const toolsMissing = Boolean(
+    mediaTools && (!mediaTools.ffmpeg || !(mediaTools.python && mediaTools.aiLibsReady)),
+  );
+
+  const jumpToSection = (sectionId: string) => {
+    setTab('ai');
+    setSearchQuery('');
+    window.setTimeout(() => {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 30);
+  };
+
+  // Visibility flags for search + tab filtering
+  const showChordEngine = matchesQuery('Chord Recognition Engine BTC Transformer CREMA ONNX DSP');
+  const showBtcVoca =
+    chordEngine === 'btc-transformer' &&
+    matchesQuery('BTC Vocabulary Mode 170 extended 25 triads');
+  const showBtcModel = matchesQuery('BTC Transformer puar-playground/btc-chord chord model download');
+  const showCremaModel = matchesQuery('CREMA ONNX crema_chords.onnx chord model download');
+  const showDemucsToggle = matchesQuery('Demucs stem separation vocal bass drums default');
+  const showDemucsModel = matchesQuery('Demucs htdemucs stem separator download vocals off');
+  const showChordSection =
+    showChordEngine || showBtcVoca || showBtcModel || showCremaModel || showDemucsToggle || showDemucsModel;
+
+  const showWhisperPref = matchesQuery('Whisper lyrics alignment model tiny base small medium large');
+  const showWhisperModel = matchesQuery(`Whisper ${whisperModel} lyrics sync download`);
+  const showLanguage = matchesQuery('Primary Lyrics Language auto detect Indonesian English Japanese');
+  const showRomajiDict = matchesQuery('Romanization Dictionary IPADIC UniDic Japanese kanji romaji');
+  const showLyricsSection = showWhisperPref || showWhisperModel || showLanguage || showRomajiDict;
+
+  const showYtDlp = matchesQuery('yt-dlp YouTube audio downloader');
+  const showFfmpeg = matchesQuery('FFmpeg ffprobe audio decoder cover art');
+  const showPython = matchesQuery('Python AI libraries uv runtime torch transformers demucs');
+  const showToolsSection = showYtDlp || showFfmpeg || showPython;
+
+  const showStorageMedia = matchesQuery('Media Stem Folder Location Move Save Drive D E AppData');
+  const showStorageModels = matchesQuery('AI Model Folder Location Move Save Drive D E AppData');
+  const showStorageUsage = matchesQuery('AI Models Separated Stems Temporary Files Songs Library size');
+  const showDangerZone = matchesQuery('Danger Zone Clear Temporary Stem Cache All AI Models delete');
+  const showStorageAny = showStorageMedia || showStorageModels || showStorageUsage || showDangerZone;
+
+  const showGeneralMatch = matchesQuery(
+    'Theme Mode light dark Accent Palette Cobalt Sunburst Emerald Violet Crimson From the Cover Left-Handed Diagrams Default Tuning',
+  );
+  const showAboutMatch = matchesQuery('About Kordora version license GPL GitHub database engines stack');
+
+  const noSearchHits =
+    isSearching &&
+    !showGeneralMatch &&
+    !showChordSection &&
+    !showLyricsSection &&
+    !showToolsSection &&
+    !showStorageAny &&
+    !showAboutMatch;
+
   return (
     <div className={styles.page}>
-      <div className={styles.layout}>
-        {/* Left Navigation */}
-        <nav className={styles.nav} aria-label="Settings Categories">
-          <button
-            type="button"
-            className={`${styles.navItem} ${tab === 'general' ? styles.navItemActive : ''}`}
-            onClick={() => setTab('general')}
-          >
-            <Sliders size={16} />
-            Appearance &amp; Guitar
-          </button>
-          <button
-            type="button"
-            className={`${styles.navItem} ${tab === 'models' ? styles.navItemActive : ''}`}
-            onClick={() => setTab('models')}
-          >
-            <Cpu size={16} />
-            AI Engines &amp; Models
-          </button>
-          <button
-            type="button"
-            className={`${styles.navItem} ${tab === 'tools' ? styles.navItemActive : ''}`}
-            onClick={() => setTab('tools')}
-          >
-            <Wrench size={16} />
-            <span style={{ flex: 1, textAlign: 'left' }}>Media &amp; Tools</span>
-            {mediaTools && (!mediaTools.ffmpeg || !(mediaTools.python && mediaTools.aiLibsReady)) && (
-              <span
-                aria-label="Missing required tools"
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 999,
-                  background: 'var(--c-warn)',
-                  flexShrink: 0,
+      {/* Horizontal Top Bar: 4 Tabs + Lightweight Search (no double sidebar!) */}
+      <div className={styles.topBar}>
+        <div className={styles.tabBar} role="tablist" aria-label="Settings categories">
+          {(
+            [
+              { id: 'general', label: 'General' },
+              { id: 'ai', label: 'AI & Audio', warn: toolsMissing },
+              { id: 'storage', label: 'Storage' },
+              { id: 'about', label: 'About' },
+            ] as const
+          ).map((item) => {
+            const active = !isSearching && tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`${styles.tabBtn} ${active ? styles.tabBtnActive : ''}`}
+                onClick={() => {
+                  setTab(item.id);
+                  setSearchQuery('');
                 }}
-              />
-            )}
-          </button>
-          <button
-            type="button"
-            className={`${styles.navItem} ${tab === 'storage' ? styles.navItemActive : ''}`}
-            onClick={() => setTab('storage')}
-          >
-            <HardDrive size={16} />
-            Storage &amp; Cache
-          </button>
-          <button
-            type="button"
-            className={`${styles.navItem} ${tab === 'about' ? styles.navItemActive : ''}`}
-            onClick={() => setTab('about')}
-          >
-            <Info size={16} />
-            About Kordora
-          </button>
-        </nav>
+              >
+                <span>{item.label}</span>
+                {'warn' in item && item.warn && (
+                  <span className={styles.tabWarnDot} aria-label="Tools need setup" />
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-        {/* Right Panel */}
-        <div className={styles.content}>
-          {errorMsg && <div className={`${styles.notice} ${styles.noticeError}`}>{errorMsg}</div>}
+        <div className={styles.searchBox}>
+          <Search size={14} className={styles.searchIcon} />
+          <input
+            type="search"
+            className={styles.searchInput}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search settings..."
+            aria-label="Search settings"
+          />
+        </div>
+      </div>
 
-          {downloadProgress && (
-            <div className={styles.progressBox}>
-              <div className={styles.settingLabel} style={{ justifyContent: 'space-between' }}>
-                <span>{downloadProgress.message}</span>
-                <span className="mono">{downloadProgress.percent}%</span>
-              </div>
-              <div className={styles.progressBar}>
-                <div
-                  className={styles.progressFill}
-                  style={{ width: `${Math.min(100, Math.max(4, downloadProgress.percent))}%` }}
-                />
-              </div>
+      <div className={styles.content}>
+        {errorMsg && <div className={`${styles.notice} ${styles.noticeError}`}>{errorMsg}</div>}
+
+        {downloadProgress && (
+          <div className={styles.progressBox}>
+            <div className={styles.settingLabel} style={{ justifyContent: 'space-between' }}>
+              <span>{downloadProgress.message}</span>
+              <span className="mono">{downloadProgress.percent}%</span>
             </div>
-          )}
+            <div className={styles.progressBar}>
+              <div
+                className={styles.progressFill}
+                style={{ width: `${Math.min(100, Math.max(4, downloadProgress.percent))}%` }}
+              />
+            </div>
+          </div>
+        )}
 
-          {tab === 'general' && (
-            <GeneralSettingsTab
-              theme={theme}
-              onToggleTheme={onToggleTheme}
-              paletteId={paletteId}
-              palettes={PALETTE_PRESETS}
-              onChangePalette={onChangePalette}
-              useCoverAccent={useCoverAccent}
-              onToggleCoverAccent={onToggleCoverAccent}
-              leftHanded={leftHanded}
-              onToggleLeftHanded={onToggleLeftHanded}
-              tuningControl={
-                <ThemedSelect
-                  id="default-tuning-select"
-                  value={tuningId}
-                  options={tuningOptions}
-                  onChange={onChangeTuning}
-                />
-              }
-            />
-          )}
+        {noSearchHits && (
+          <EmptyState
+            icon={<Search size={20} />}
+            title="No matching settings"
+            description={`Nothing matched "${searchQuery.trim()}".`}
+            action={
+              <Button variant="secondary" size="sm" onClick={() => setSearchQuery('')}>
+                Clear search
+              </Button>
+            }
+          />
+        )}
 
-          {tab === 'models' && (
-            <>
-              <section className={styles.section}>
+        {/* ── GENERAL ── */}
+        {(isSearching || tab === 'general') && (
+          <GeneralSettingsTab
+            theme={theme}
+            onToggleTheme={onToggleTheme}
+            paletteId={paletteId}
+            palettes={PALETTE_PRESETS}
+            onChangePalette={onChangePalette}
+            useCoverAccent={useCoverAccent}
+            onToggleCoverAccent={onToggleCoverAccent}
+            leftHanded={leftHanded}
+            onToggleLeftHanded={onToggleLeftHanded}
+            matchesQuery={matchesQuery}
+            tuningControl={
+              <ThemedSelect
+                id="default-tuning-select"
+                value={tuningId}
+                options={tuningOptions}
+                onChange={onChangeTuning}
+              />
+            }
+          />
+        )}
+
+        {/* ── AI & AUDIO ── */}
+        {(isSearching || tab === 'ai') && (
+          <>
+            {!isSearching && (
+              <div className={styles.readinessGrid} aria-label="System readiness">
+                <button
+                  type="button"
+                  className={styles.readinessCard}
+                  onClick={() => jumpToSection('settings-tools')}
+                >
+                  <span className={styles.readinessHead}>
+                    <span>YouTube</span>
+                    {mediaTools?.ytDlp ? (
+                      <CheckCircle2 size={14} className={styles.readinessOk} />
+                    ) : (
+                      <Circle size={13} className={styles.readinessMissing} />
+                    )}
+                  </span>
+                  <span className={styles.readinessSub}>
+                    {mediaTools?.ytDlp ? `yt-dlp ${mediaTools.ytDlpVersion}` : 'Not downloaded'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className={styles.readinessCard}
+                  onClick={() => jumpToSection('settings-tools')}
+                >
+                  <span className={styles.readinessHead}>
+                    <span>FFmpeg</span>
+                    {mediaTools?.ffmpeg ? (
+                      <CheckCircle2 size={14} className={styles.readinessOk} />
+                    ) : (
+                      <Circle size={13} className={styles.readinessMissing} />
+                    )}
+                  </span>
+                  <span className={styles.readinessSub}>
+                    {mediaTools?.ffmpeg ? 'Decoder ready' : 'Missing'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className={styles.readinessCard}
+                  onClick={() => jumpToSection('settings-tools')}
+                >
+                  <span className={styles.readinessHead}>
+                    <span>AI Runtime</span>
+                    {mediaTools?.python && mediaTools?.aiLibsReady ? (
+                      <CheckCircle2 size={14} className={styles.readinessOk} />
+                    ) : (
+                      <Circle size={13} className={styles.readinessMissing} />
+                    )}
+                  </span>
+                  <span className={styles.readinessSub}>
+                    {mediaTools?.python && mediaTools?.aiLibsReady ? 'Python ready' : 'Setup needed'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className={styles.readinessCard}
+                  onClick={() => jumpToSection('settings-lyrics')}
+                >
+                  <span className={styles.readinessHead}>
+                    <span>Romaji Dict</span>
+                    {romaDict?.installed ? (
+                      <CheckCircle2 size={14} className={styles.readinessOk} />
+                    ) : (
+                      <Circle size={13} className={styles.readinessMissing} />
+                    )}
+                  </span>
+                  <span className={styles.readinessSub}>
+                    {romaDict?.installed ? 'IPADIC ready' : 'Optional'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* 1. Chord Detection */}
+            {showChordSection && (
+              <section id="settings-chords" className={styles.section}>
                 <div className={styles.sectionHeader}>
                   <div>
-                    <h2 className={styles.sectionTitle}>Chord &amp; Lyrics Analysis Preferences</h2>
-                    <p className={styles.sectionDesc}>
-                      Balance recognition precision and CPU speed during audio transcription.
-                    </p>
+                    <h2 className={styles.sectionTitle}>Chord Detection</h2>
+                    <p className={styles.sectionDesc}>Engine, vocabulary, and chord/stem models.</p>
                   </div>
                 </div>
 
                 <div className={styles.rowList}>
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Chord Recognition Engine</span>
-                      <span className={styles.settingHint}>
-                        Automatic fallback chain: BTC Transformer → CREMA ONNX → DSP Chroma.
-                      </span>
-                    </div>
-                    <div className={styles.controlBox}>
-                      <ThemedSelect
-                        id="chord-engine-select"
-                        value={chordEngine}
-                        options={CHORD_ENGINE_OPTIONS}
-                        onChange={onChangeChordEngine}
-                      />
-                    </div>
-                  </div>
-
-                  {chordEngine === 'btc-transformer' && (
+                  {showChordEngine && (
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
-                        <span className={styles.settingLabel}>BTC Vocabulary Mode</span>
-                        <span className={styles.settingHint}>
-                          Choose between 170 extended chords or 25 basic major/minor triads.
-                        </span>
+                        <span className={styles.settingLabel}>Engine</span>
+                        <span className={styles.settingHint}>Fallback order: BTC → CREMA → DSP Chroma.</span>
+                      </div>
+                      <div className={styles.controlBox}>
+                        <ThemedSelect
+                          id="chord-engine-select"
+                          value={chordEngine}
+                          options={CHORD_ENGINE_OPTIONS}
+                          onChange={onChangeChordEngine}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {showBtcVoca && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>Vocabulary</span>
+                        <span className={styles.settingHint}>170 extended chords or 25 basic triads.</span>
                       </div>
                       <div className={styles.controlBox}>
                         <ThemedSelect
@@ -675,178 +814,20 @@ export function SettingsView({
                     </div>
                   )}
 
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>
-                        Default Stem Separation (Demucs)
-                      </span>
-                      <span className={styles.settingHint}>
-                        Isolates vocals, drums, and bass before chord detection (higher accuracy, slower on CPU).
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={defaultUseDemucs}
-                      className={`${styles.switch} ${defaultUseDemucs ? styles.switchOn : ''}`}
-                      onClick={onToggleDefaultDemucs}
-                      title="Toggle default Demucs stem separation"
-                    >
-                      <span className={styles.switchThumb} />
-                    </button>
-                  </div>
-
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>
-                        Lyrics Alignment Model (Whisper)
-                      </span>
-                      <span className={styles.settingHint}>
-                        Used when running AI Auto-Sync on plain lyrics without timestamps.
-                      </span>
-                    </div>
-                    <div className={styles.controlBox}>
-                      <ThemedSelect
-                        id="whisper-model-select"
-                        value={whisperModel}
-                        options={whisperDropdownOptions}
-                        onChange={onChangeWhisperModel}
-                      />
-                    </div>
-                  </div>
-
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Primary Lyrics Language</span>
-                      <span className={styles.settingHint}>
-                        Auto-detect supports Latin (Indonesian/English) and Japanese scripts.
-                      </span>
-                    </div>
-                    <div className={styles.controlBox}>
-                      <ThemedSelect
-                        id="align-lang-select"
-                        value={alignLanguage}
-                        options={LANGUAGE_OPTIONS}
-                        onChange={onChangeAlignLanguage}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <section className={styles.section}>
-                <div className={styles.sectionHeader}>
-                  <div>
-                    <h2 className={styles.sectionTitle}>Download &amp; Manage Components</h2>
-                    <p className={styles.sectionDesc}>
-                      Optional AI models &amp; media tools downloaded once for offline studio use.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className={`${styles.btn} ${styles.btnSm}`}
-                    disabled={loadingCache || busyKey !== null}
-                    onClick={() => void loadCacheInfo(true)}
-                  >
-                    <RefreshCw size={13} />
-                    Refresh Status
-                  </button>
-                </div>
-
-                {cacheInfo && (
-                  <div className={styles.readinessGrid} aria-label="Setup readiness overview">
-                    <div className={styles.readinessItem}>
-                      <span>Chord AI / Offline</span>
-                      <span
-                        className={`${styles.badge} ${
-                          cacheInfo.btcInstalled || cacheInfo.cremaInstalled
-                            ? styles.badgeSuccess
-                            : styles.badgeWarn
-                        }`}
-                      >
-                        {cacheInfo.btcInstalled
-                          ? 'BTC Ready'
-                          : cacheInfo.cremaInstalled
-                            ? 'ONNX Ready'
-                            : 'DSP Fallback'}
-                      </span>
-                    </div>
-                    <div className={styles.readinessItem}>
-                      <span>Lyrics Auto-Sync</span>
-                      <span
-                        className={`${styles.badge} ${
-                          selectedWhisperInstalled ? styles.badgeSuccess : styles.badgeWarn
-                        }`}
-                      >
-                        {selectedWhisperInstalled ? `${whisperModel} Ready` : 'Not Downloaded'}
-                      </span>
-                    </div>
-                    <div className={styles.readinessItem}>
-                      <span>YouTube Import</span>
-                      <span
-                        className={`${styles.badge} ${
-                          mediaTools?.ytDlp ? styles.badgeSuccess : styles.badgeWarn
-                        }`}
-                      >
-                        {mediaTools?.ytDlp ? 'Ready' : 'Optional'}
-                      </span>
-                    </div>
-                    <div className={styles.readinessItem}>
-                      <span>Audio Decoder (FFmpeg)</span>
-                      <span
-                        className={`${styles.badge} ${
-                          mediaTools?.ffmpeg ? styles.badgeSuccess : styles.badgeWarn
-                        }`}
-                      >
-                        {mediaTools?.ffmpeg ? 'Installed' : 'Missing'}
-                      </span>
-                    </div>
-                    <div className={styles.readinessItem}>
-                      <span>Python &amp; AI Runtime</span>
-                      <span
-                        className={`${styles.badge} ${
-                          mediaTools?.python && mediaTools?.aiLibsReady
-                            ? styles.badgeSuccess
-                            : styles.badgeWarn
-                        }`}
-                      >
-                        {mediaTools?.python && mediaTools?.aiLibsReady
-                          ? 'Ready'
-                          : mediaTools?.python
-                            ? 'Libs Missing'
-                            : 'Not Installed'}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {!cacheInfo ? (
-                  <div className={styles.settingRowStack}>
-                    <div className={styles.notice}>
-                      Component downloads and local tool status are only available in the desktop app.
-                    </div>
-                  </div>
-                ) : (
-                  <div className={styles.rowList}>
-                    {/* 1. BTC Chord */}
+                  {cacheInfo && showBtcModel && (
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          BTC Transformer (puar-playground/btc-chord)
+                          BTC Transformer
                           {cacheInfo.btcInstalled ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                              <CheckCircle2 size={11} />
-                              Installed
+                              <CheckCircle2 size={11} /> Installed
                             </span>
                           ) : (
-                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Not Downloaded · ~105 MB
-                            </span>
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>~105 MB</span>
                           )}
                         </span>
-                        <span className={styles.settingHint}>
-                          Primary Bi-Directional Transformer model for accurate chord transcription.
-                        </span>
+                        <span className={styles.settingHint}>Primary chord recognition model.</span>
                       </div>
                       <div className={styles.btnRow}>
                         {!cacheInfo.btcInstalled ? (
@@ -866,32 +847,27 @@ export function SettingsView({
                             disabled={busyKey !== null}
                             onClick={() => void handleDeleteModel('btc', 'BTC Transformer')}
                           >
-                            <Trash2 size={13} />
-                            Remove
+                            <Trash2 size={13} /> Remove
                           </button>
                         )}
                       </div>
                     </div>
+                  )}
 
-                    {/* 2. CREMA ONNX */}
+                  {cacheInfo && showCremaModel && (
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          CREMA ONNX (crema_chords.onnx)
+                          CREMA ONNX
                           {cacheInfo.cremaInstalled ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                              <CheckCircle2 size={11} />
-                              Installed
+                              <CheckCircle2 size={11} /> Installed
                             </span>
                           ) : (
-                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Not Downloaded · ~35 MB
-                            </span>
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>~35 MB</span>
                           )}
                         </span>
-                        <span className={styles.settingHint}>
-                          Lightweight ONNX Runtime chord recognizer (fast on CPU; automatic backup if BTC is missing).
-                        </span>
+                        <span className={styles.settingHint}>Fast CPU backup model.</span>
                       </div>
                       <div className={styles.btnRow}>
                         {!cacheInfo.cremaInstalled ? (
@@ -911,32 +887,46 @@ export function SettingsView({
                             disabled={busyKey !== null}
                             onClick={() => void handleDeleteModel('crema', 'CREMA ONNX')}
                           >
-                            <Trash2 size={13} />
-                            Remove
+                            <Trash2 size={13} /> Remove
                           </button>
                         )}
                       </div>
                     </div>
+                  )}
 
-                    {/* 3. Demucs */}
+                  {showDemucsToggle && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>Default Stem Separation (Demucs)</span>
+                        <span className={styles.settingHint}>Isolates vocals/drums before detection (slower on CPU).</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={defaultUseDemucs}
+                        className={`${styles.switch} ${defaultUseDemucs ? styles.switchOn : ''}`}
+                        onClick={onToggleDefaultDemucs}
+                        title="Toggle default Demucs stem separation"
+                      >
+                        <span className={styles.switchThumb} />
+                      </button>
+                    </div>
+                  )}
+
+                  {cacheInfo && showDemucsModel && (
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          Demucs (htdemucs) — Stem Separator
+                          Demucs (htdemucs)
                           {cacheInfo.demucsInstalled ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                              <CheckCircle2 size={11} />
-                              Installed
+                              <CheckCircle2 size={11} /> Installed
                             </span>
                           ) : (
-                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Not Downloaded · ~85 MB
-                            </span>
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>~85 MB</span>
                           )}
                         </span>
-                        <span className={styles.settingHint}>
-                          Optional. Powers Vocals Off mode and cleaner stem-separated chord detection.
-                        </span>
+                        <span className={styles.settingHint}>Powers Vocals Off and stem-split analysis.</span>
                       </div>
                       <div className={styles.btnRow}>
                         {!cacheInfo.demucsInstalled ? (
@@ -956,32 +946,60 @@ export function SettingsView({
                             disabled={busyKey !== null}
                             onClick={() => void handleDeleteModel('demucs', 'Demucs (htdemucs)')}
                           >
-                            <Trash2 size={13} />
-                            Remove
+                            <Trash2 size={13} /> Remove
                           </button>
                         )}
                       </div>
                     </div>
+                  )}
+                </div>
+              </section>
+            )}
 
-                    {/* 4. Selected Whisper Model */}
+            {/* 2. Lyrics & Romanization */}
+            {showLyricsSection && (
+              <section id="settings-lyrics" className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <div>
+                    <h2 className={styles.sectionTitle}>Lyrics &amp; Romanization</h2>
+                    <p className={styles.sectionDesc}>Whisper alignment and offline Japanese dictionary.</p>
+                  </div>
+                </div>
+
+                <div className={styles.rowList}>
+                  {showWhisperPref && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>Whisper Model</span>
+                        <span className={styles.settingHint}>Used to align plain lyrics to vocals.</span>
+                      </div>
+                      <div className={styles.controlBox}>
+                        <ThemedSelect
+                          id="whisper-model-select"
+                          value={whisperModel}
+                          options={whisperDropdownOptions}
+                          onChange={onChangeWhisperModel}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {cacheInfo && showWhisperModel && (
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
-                          Whisper ({whisperModel}) — Lyrics Sync
+                          Selected: Whisper ({whisperModel})
                           {selectedWhisperInstalled ? (
                             <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                              <CheckCircle2 size={11} />
-                              Installed
+                              <CheckCircle2 size={11} /> Installed
                             </span>
                           ) : (
                             <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Not Downloaded · {selectedWhisperMeta.size}
+                              {selectedWhisperMeta.size}
                             </span>
                           )}
                         </span>
-                        <span className={styles.settingHint}>
-                          Forced alignment model used to generate synchronized timestamps for plain lyrics.
-                        </span>
+                        <span className={styles.settingHint}>Local forced-alignment model weights.</span>
                       </div>
                       <div className={styles.btnRow}>
                         {!selectedWhisperInstalled ? (
@@ -1011,336 +1029,504 @@ export function SettingsView({
                               )
                             }
                           >
-                            <Trash2 size={13} />
-                            Remove
+                            <Trash2 size={13} /> Remove
                           </button>
                         )}
                       </div>
                     </div>
+                  )}
 
-                    {cacheInfo.downloadedWhisperModels.filter((m) => m !== whisperModel).length > 0 && (
-                      <div className={styles.settingRowStack}>
-                        <span className={styles.settingLabel}>Other Downloaded Lyrics Models</span>
-                        <div className={styles.btnRow}>
-                          {cacheInfo.downloadedWhisperModels
-                            .filter((m) => m !== whisperModel)
-                            .map((m) => (
-                              <button
-                                key={m}
-                                type="button"
-                                className={`${styles.btn} ${styles.btnSm}`}
-                                disabled={busyKey !== null}
-                                onClick={() => void handleDeleteModel(`whisper:${m}`, `Whisper (${m})`)}
-                                title={`Remove model ${m}`}
-                              >
-                                <Trash2 size={12} />
-                                Remove {m}
-                              </button>
-                            ))}
-                        </div>
+                  {showLanguage && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>Primary Language</span>
+                        <span className={styles.settingHint}>Default hint for Whisper alignment.</span>
                       </div>
-                    )}
-
+                      <div className={styles.controlBox}>
+                        <ThemedSelect
+                          id="align-lang-select"
+                          value={alignLanguage}
+                          options={LANGUAGE_OPTIONS}
+                          onChange={onChangeAlignLanguage}
+                        />
+                      </div>
                     </div>
-                )}
-              </section>
-            </>
-          )}
+                  )}
 
-          {tab === 'tools' && (
-            <MediaToolsSettingsTab
-              cacheInfo={cacheInfo}
-              mediaTools={mediaTools}
-              romaDict={romaDict}
-              busyKey={busyKey}
-              downloadProgress={downloadProgress}
-              onDownloadRomanizationDict={() => void handleDownloadRomanizationDict()}
-              onDeleteRomanizationDict={() => void handleDeleteRomanizationDict()}
-              onDownloadYtDlp={() => void handleDownloadYtDlp()}
-              onDownloadFfmpeg={() => void handleDownloadFfmpeg()}
-              onSetupAiRuntime={() => void handleSetupAiRuntime()}
-              onOpenFolder={(p) => void kordoraApi.openFolderPath(p)}
-            />
-          )}
-
-          {tab === 'storage' && (
-            <section className={styles.section}>
-              <div className={styles.sectionHeader}>
-                <div>
-                  <h2 className={styles.sectionTitle}>Storage &amp; Cache Management</h2>
-                  <p className={styles.sectionDesc}>
-                    Move your song media or AI model cache to another drive, or clean temporary files.
-                  </p>
+                  {showRomajiDict && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          Japanese Dictionary (IPADIC + UniDic)
+                          {romaDict?.installed ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} /> Installed ·{' '}
+                              {(romaDict.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>Optional</span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>
+                          Kanji readings offline. Kana &amp; Hangul work without downloading.
+                        </span>
+                      </div>
+                      <div className={styles.btnRow}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${romaDict?.installed ? styles.btnSm : styles.btnPrimary}`}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDownloadRomanizationDict()}
+                        >
+                          <Download size={14} />
+                          {busyKey === 'dl:unidic' ? 'Downloading...' : romaDict?.installed ? 'Update' : 'Download'}
+                        </button>
+                        {romaDict?.installed && (
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnSm}`}
+                            disabled={busyKey !== null}
+                            onClick={() => void handleDeleteRomanizationDict()}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.btnSm}`}
-                  onClick={() => void loadCacheInfo(true)}
-                  disabled={loadingCache || busyKey !== null}
-                >
-                  <RefreshCw size={13} />
-                  {loadingCache ? 'Loading...' : 'Refresh'}
-                </button>
-              </div>
+              </section>
+            )}
 
-              {!cacheInfo ? (
+            {/* 3. Runtime & Media Tools */}
+            {showToolsSection && (
+              <section id="settings-tools" className={styles.section}>
+                <div className={styles.sectionHeader}>
+                  <div>
+                    <h2 className={styles.sectionTitle}>Runtime &amp; Media Tools</h2>
+                    <p className={styles.sectionDesc}>Core binaries for YouTube, decoding, and local AI.</p>
+                  </div>
+                </div>
+
+                <div className={styles.rowList}>
+                  {showYtDlp && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          yt-dlp
+                          {mediaTools?.ytDlp ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} /> {mediaTools.ytDlpVersion}{' '}
+                              {mediaTools.ytDlpSource === 'app' ? '(App Bin)' : '(PATH)'}
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>~15 MB</span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>Downloads YouTube audio streams.</span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${mediaTools?.ytDlp ? styles.btnSm : styles.btnPrimary}`}
+                        disabled={busyKey !== null}
+                        onClick={() => void handleDownloadYtDlp()}
+                      >
+                        <Download size={14} />
+                        {busyKey === 'dl:yt-dlp' ? 'Downloading...' : mediaTools?.ytDlp ? 'Update' : 'Download'}
+                      </button>
+                    </div>
+                  )}
+
+                  {showFfmpeg && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          FFmpeg &amp; ffprobe
+                          {mediaTools?.ffmpeg ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} /> Ready{' '}
+                              {mediaTools.ffmpegSource === 'app' ? '(App Bin)' : '(PATH)'}
+                              {mediaTools.ffprobe ? '' : ' · no ffprobe'}
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>Missing</span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>Required for audio decoding and cover art.</span>
+                      </div>
+                      <div className={styles.btnRow}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${mediaTools?.ffmpeg ? styles.btnSm : styles.btnPrimary}`}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDownloadFfmpeg()}
+                        >
+                          <Download size={14} />
+                          {busyKey === 'dl:ffmpeg' ? 'Downloading...' : mediaTools?.ffmpeg ? 'Reinstall' : 'Download'}
+                        </button>
+                        {cacheInfo && (
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnSm}`}
+                            onClick={() => void kordoraApi.openFolderPath(`${cacheInfo.appDataDir}/bin`)}
+                          >
+                            <FolderOpen size={13} /> Open bin
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {showPython && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          Python &amp; AI Libraries (uv)
+                          {mediaTools?.python && mediaTools?.aiLibsReady ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} /> {mediaTools.pythonVersion || 'Python'} Ready
+                            </span>
+                          ) : mediaTools?.python ? (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>Libs Missing</span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>Not Installed</span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>Isolated Python 3.11 environment for BTC, Demucs &amp; Whisper.</span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${
+                          mediaTools?.python && mediaTools?.aiLibsReady
+                            ? styles.btnSm
+                            : styles.btnPrimary
+                        }`}
+                        disabled={busyKey !== null}
+                        onClick={() => void handleSetupAiRuntime()}
+                      >
+                        <Download size={14} />
+                        {busyKey === 'dl:ai-runtime'
+                          ? 'Setting up...'
+                          : mediaTools?.python && mediaTools?.aiLibsReady
+                            ? 'Update'
+                            : mediaTools?.uv
+                              ? 'Setup'
+                              : 'Download & Setup'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+
+        {/* ── STORAGE ── */}
+        {(isSearching || tab === 'storage') && showStorageAny && (
+          <>
+            {!cacheInfo ? (
+              <section className={styles.section}>
                 <div className={styles.settingRowStack}>
                   <div className={styles.notice}>
                     Storage management is only available in the desktop app.
                   </div>
                 </div>
-              ) : (
-                <div className={styles.rowList}>
-                  <div className={styles.settingRowStack}>
-                    <div className={styles.storageGrid}>
-                      <div className={styles.storageCard}>
-                        <span className={styles.storageLabel}>AI Models</span>
-                        <span className={styles.storageValue}>
-                          {formatBytes(cacheInfo.modelCacheBytes)}
-                        </span>
-                        <span className={styles.storageSub}>
-                          Whisper {formatBytes(cacheInfo.whisperBytes)} · BTC {formatBytes(cacheInfo.huggingfaceBytes)} · ONNX {formatBytes(cacheInfo.onnxBytes)}
-                        </span>
+              </section>
+            ) : (
+              <>
+                {(showStorageMedia || showStorageModels) && (
+                  <section className={styles.section}>
+                    <div className={styles.sectionHeader}>
+                      <div>
+                        <h2 className={styles.sectionTitle}>Cache Locations</h2>
+                        <p className={styles.sectionDesc}>Move songs or AI models to another drive.</p>
                       </div>
-                      <div className={styles.storageCard}>
-                        <span className={styles.storageLabel}>Separated Audio Stems</span>
-                        <span className={styles.storageValue}>{formatBytes(cacheInfo.stemsBytes)}</span>
-                        <span className={styles.storageSub}>Safe to clear anytime</span>
-                      </div>
-                      <div className={styles.storageCard}>
-                        <span className={styles.storageLabel}>Temporary Files</span>
-                        <span className={styles.storageValue}>{formatBytes(cacheInfo.tmpBytes)}</span>
-                        <span className={styles.storageSub}>Transient scratch files</span>
-                      </div>
-                      <div className={styles.storageCard}>
-                        <span className={styles.storageLabel}>Songs &amp; Library Data</span>
-                        <span className={styles.storageValue}>
-                          {formatBytes(cacheInfo.mediaBytes - cacheInfo.stemsBytes + cacheInfo.dbBytes)}
-                        </span>
-                        <span className={styles.storageSub}>Audio files, covers &amp; chords</span>
-                      </div>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnSm}`}
+                        onClick={() => void loadCacheInfo(true)}
+                        disabled={loadingCache || busyKey !== null}
+                      >
+                        <RefreshCw size={13} />
+                        {loadingCache ? 'Loading...' : 'Refresh'}
+                      </button>
                     </div>
-                  </div>
 
-                  <div className={styles.settingRowStack}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Media &amp; Stem Folder Location</span>
-                      <span className={styles.settingHint}>
-                        Moves imported audio, cover thumbnails, and instrumental stems to a custom drive and updates database paths automatically.
-                      </span>
-                    </div>
-                    <div className={styles.btnRow}>
-                      <input
-                        id="media-cache-dir"
-                        type="text"
-                        className={styles.input}
-                        value={mediaPathInput}
-                        onChange={(e) => setMediaPathInput(e.target.value)}
-                        placeholder="D:\Kordora\media"
-                      />
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnPrimary}`}
-                        disabled={busyKey !== null || !mediaPathInput.trim()}
-                        onClick={() => void handleMigrateMedia()}
-                      >
-                        {busyKey === 'migrate-media' ? 'Moving...' : 'Move & Save'}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        onClick={() => void kordoraApi.openFolderPath(cacheInfo.mediaCacheDir)}
-                      >
-                        <FolderOpen size={14} />
-                        Open Folder
-                      </button>
-                    </div>
-                    <div className={styles.btnRow}>
-                      <span className={styles.settingHint}>Quick presets:</span>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSm}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleMigrateMedia('D:\\Kordora\\media')}
-                      >
-                        Drive D (D:\Kordora\media)
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSm}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleMigrateMedia('E:\\Kordora\\media')}
-                      >
-                        Drive E (E:\Kordora\media)
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSm}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleMigrateMedia(`${cacheInfo.appDataDir}\\media`)}
-                      >
-                        Default AppData
-                      </button>
-                    </div>
-                  </div>
+                    <div className={styles.rowList}>
+                      {showStorageMedia && (
+                        <div className={styles.settingRowStack}>
+                          <div className={styles.settingInfo}>
+                            <span className={styles.settingLabel}>Media &amp; Stem Location</span>
+                            <span className={styles.settingHint}>Imported audio, covers, and instrumental stems.</span>
+                          </div>
+                          <div className={styles.btnRow}>
+                            <input
+                              id="media-cache-dir"
+                              type="text"
+                              className={styles.input}
+                              value={mediaPathInput}
+                              onChange={(e) => setMediaPathInput(e.target.value)}
+                              placeholder="D:\\Kordora\\media"
+                            />
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnPrimary}`}
+                              disabled={busyKey !== null || !mediaPathInput.trim()}
+                              onClick={() => void handleMigrateMedia()}
+                            >
+                              {busyKey === 'migrate-media' ? 'Moving...' : 'Move & Save'}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.btn}
+                              onClick={() => void kordoraApi.openFolderPath(cacheInfo.mediaCacheDir)}
+                            >
+                              <FolderOpen size={14} /> Open Folder
+                            </button>
+                          </div>
+                          <div className={styles.btnRow}>
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnSm}`}
+                              disabled={busyKey !== null}
+                              onClick={() => void handleMigrateMedia('D:\\Kordora\\media')}
+                            >
+                              Drive D
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnSm}`}
+                              disabled={busyKey !== null}
+                              onClick={() => void handleMigrateMedia('E:\\Kordora\\media')}
+                            >
+                              Drive E
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnSm}`}
+                              disabled={busyKey !== null}
+                              onClick={() => void handleMigrateMedia(`${cacheInfo.appDataDir}\\media`)}
+                            >
+                              Default AppData
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
-                  <div className={styles.settingRowStack}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>AI Model Folder Location</span>
-                      <span className={styles.settingHint}>
-                        Recommended to choose another drive if system storage is low. Automatically migrates downloaded models.
-                      </span>
+                      {showStorageModels && (
+                        <div className={styles.settingRowStack}>
+                          <div className={styles.settingInfo}>
+                            <span className={styles.settingLabel}>AI Model Location</span>
+                            <span className={styles.settingHint}>BTC, CREMA, Demucs, Whisper, and IPADIC dictionary.</span>
+                          </div>
+                          <div className={styles.btnRow}>
+                            <input
+                              id="model-cache-dir"
+                              type="text"
+                              className={styles.input}
+                              value={cachePathInput}
+                              onChange={(e) => setCachePathInput(e.target.value)}
+                              placeholder="D:\\Kordora\\models"
+                            />
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnPrimary}`}
+                              disabled={busyKey !== null || !cachePathInput.trim()}
+                              onClick={() => void handleMigrateCache()}
+                            >
+                              {busyKey === 'migrate' ? 'Moving...' : 'Move & Save'}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.btn}
+                              onClick={() => void kordoraApi.openFolderPath(cacheInfo.modelCacheDir)}
+                            >
+                              <FolderOpen size={14} /> Open Folder
+                            </button>
+                          </div>
+                          <div className={styles.btnRow}>
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnSm}`}
+                              disabled={busyKey !== null}
+                              onClick={() => void handleMigrateCache('D:\\Kordora\\models')}
+                            >
+                              Drive D
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnSm}`}
+                              disabled={busyKey !== null}
+                              onClick={() => void handleMigrateCache('E:\\Kordora\\models')}
+                            >
+                              Drive E
+                            </button>
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnSm}`}
+                              disabled={busyKey !== null}
+                              onClick={() => void handleMigrateCache(`${cacheInfo.appDataDir}\\models`)}
+                            >
+                              Default AppData
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <div className={styles.btnRow}>
-                      <input
-                        id="model-cache-dir"
-                        type="text"
-                        className={styles.input}
-                        value={cachePathInput}
-                        onChange={(e) => setCachePathInput(e.target.value)}
-                        placeholder="D:\Kordora\models"
-                      />
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnPrimary}`}
-                        disabled={busyKey !== null || !cachePathInput.trim()}
-                        onClick={() => void handleMigrateCache()}
-                      >
-                        {busyKey === 'migrate' ? 'Moving...' : 'Move & Save'}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        onClick={() => void kordoraApi.openFolderPath(cacheInfo.modelCacheDir)}
-                      >
-                        <FolderOpen size={14} />
-                        Open Folder
-                      </button>
-                    </div>
-                    <div className={styles.btnRow}>
-                      <span className={styles.settingHint}>Quick presets:</span>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSm}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleMigrateCache('D:\\Kordora\\models')}
-                      >
-                        Drive D (D:\Kordora\models)
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSm}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleMigrateCache('E:\\Kordora\\models')}
-                      >
-                        Drive E (E:\Kordora\models)
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSm}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleMigrateCache(`${cacheInfo.appDataDir}\\models`)}
-                      >
-                        Default AppData
-                      </button>
-                    </div>
-                  </div>
+                  </section>
+                )}
 
-                  <div className={styles.settingRowStack}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Remove Individual AI Models</span>
-                      <span className={styles.settingHint}>
-                        Delete only specific models you no longer use.
-                      </span>
+                {showStorageUsage && (
+                  <section className={styles.section}>
+                    <div className={styles.sectionHeader}>
+                      <h2 className={styles.sectionTitle}>Disk Usage</h2>
                     </div>
-                    <div className={styles.btnRow}>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        disabled={busyKey !== null || !cacheInfo.btcInstalled}
-                        onClick={() => void handleDeleteModel('btc', 'BTC Transformer')}
-                      >
-                        <Trash2 size={13} />
-                        Remove BTC Transformer
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        disabled={busyKey !== null || !cacheInfo.cremaInstalled}
-                        onClick={() => void handleDeleteModel('crema', 'CREMA ONNX')}
-                      >
-                        <Trash2 size={13} />
-                        Remove CREMA ONNX ({formatBytes(cacheInfo.onnxBytes)})
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        disabled={busyKey !== null || !cacheInfo.demucsInstalled}
-                        onClick={() => void handleDeleteModel('demucs', 'Demucs (htdemucs)')}
-                      >
-                        <Trash2 size={13} />
-                        Remove Demucs
-                      </button>
-                      {cacheInfo.downloadedWhisperModels.map((m) => (
+                    <div className={styles.settingRowStack}>
+                      <div className={styles.storageGrid}>
+                        <div className={styles.storageCard}>
+                          <span className={styles.storageLabel}>AI Models</span>
+                          <span className={styles.storageValue}>
+                            {formatBytes(cacheInfo.modelCacheBytes)}
+                          </span>
+                        </div>
+                        <div className={styles.storageCard}>
+                          <span className={styles.storageLabel}>Separated Stems</span>
+                          <span className={styles.storageValue}>
+                            {formatBytes(cacheInfo.stemsBytes)}
+                          </span>
+                        </div>
+                        <div className={styles.storageCard}>
+                          <span className={styles.storageLabel}>Temporary</span>
+                          <span className={styles.storageValue}>
+                            {formatBytes(cacheInfo.tmpBytes)}
+                          </span>
+                        </div>
+                        <div className={styles.storageCard}>
+                          <span className={styles.storageLabel}>Songs &amp; Library</span>
+                          <span className={styles.storageValue}>
+                            {formatBytes(cacheInfo.mediaBytes - cacheInfo.stemsBytes + cacheInfo.dbBytes)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {showDangerZone && (
+                  <section className={styles.dangerSection} aria-label="Danger Zone">
+                    <div className={styles.dangerHeader}>
+                      <h2 className={styles.dangerTitle}>Danger Zone</h2>
+                    </div>
+                    <div className={styles.rowList}>
+                      <div className={styles.settingRow}>
+                        <div className={styles.settingInfo}>
+                          <span className={styles.settingLabel}>Clear Temporary Files</span>
+                          <span className={styles.settingHint}>Transient scratch data ({formatBytes(cacheInfo.tmpBytes)}).</span>
+                        </div>
                         <button
-                          key={m}
                           type="button"
                           className={styles.btn}
-                          disabled={busyKey !== null}
-                          onClick={() => void handleDeleteModel(`whisper:${m}`, `Whisper (${m})`)}
+                          disabled={busyKey !== null || cacheInfo.tmpBytes === 0}
+                          onClick={() =>
+                            setPendingClear({
+                              target: 'tmp',
+                              label: 'Temporary files',
+                              sizeText: formatBytes(cacheInfo.tmpBytes),
+                            })
+                          }
                         >
-                          <Trash2 size={13} />
-                          Remove Whisper {m}
+                          <Trash2 size={13} /> Clear
                         </button>
-                      ))}
-                    </div>
-                  </div>
+                      </div>
 
-                  <div className={styles.settingRowStack}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Clean Cache Data</span>
-                      <span className={styles.settingHint}>
-                        Clears temporary files or downloaded caches. Your saved songs, lyrics, and chord edits remain untouched.
-                      </span>
-                    </div>
-                    <div className={styles.btnRow}>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        disabled={busyKey !== null || cacheInfo.tmpBytes === 0}
-                        onClick={() => void handleClearCache('tmp', 'Temporary files')}
-                      >
-                        <Trash2 size={14} />
-                        Clear Temporary Files ({formatBytes(cacheInfo.tmpBytes)})
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        disabled={busyKey !== null || cacheInfo.stemsBytes === 0}
-                        onClick={() => void handleClearCache('stems', 'Separated audio stem cache')}
-                      >
-                        <Trash2 size={14} />
-                        Clear Stem Cache ({formatBytes(cacheInfo.stemsBytes)})
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnDanger}`}
-                        disabled={busyKey !== null || cacheInfo.modelCacheBytes === 0}
-                        onClick={() => void handleClearCache('models', 'All AI models')}
-                      >
-                        <Trash2 size={14} />
-                        Clear All AI Models ({formatBytes(cacheInfo.modelCacheBytes)})
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </section>
-          )}
+                      <div className={styles.settingRow}>
+                        <div className={styles.settingInfo}>
+                          <span className={styles.settingLabel}>Clear Stem Cache</span>
+                          <span className={styles.settingHint}>Separated instrumental tracks ({formatBytes(cacheInfo.stemsBytes)}).</span>
+                        </div>
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          disabled={busyKey !== null || cacheInfo.stemsBytes === 0}
+                          onClick={() =>
+                            setPendingClear({
+                              target: 'stems',
+                              label: 'Separated stem cache',
+                              sizeText: formatBytes(cacheInfo.stemsBytes),
+                            })
+                          }
+                        >
+                          <Trash2 size={13} /> Clear
+                        </button>
+                      </div>
 
-          {tab === 'about' && <AboutSettingsTab appInfo={appInfo} />}
-        </div>
+                      <div className={styles.settingRow}>
+                        <div className={styles.settingInfo}>
+                          <span className={styles.settingLabel}>Clear All AI Models</span>
+                          <span className={styles.settingHint}>Removes downloaded weights ({formatBytes(cacheInfo.modelCacheBytes)}). Songs stay safe.</span>
+                        </div>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnDanger}`}
+                          disabled={busyKey !== null || cacheInfo.modelCacheBytes === 0}
+                          onClick={() =>
+                            setPendingClear({
+                              target: 'models',
+                              label: 'All AI models',
+                              sizeText: formatBytes(cacheInfo.modelCacheBytes),
+                            })
+                          }
+                        >
+                          <Trash2 size={13} /> Clear All
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {/* ── ABOUT ── */}
+        {(isSearching || tab === 'about') && showAboutMatch && (
+          <AboutSettingsTab appInfo={appInfo} />
+        )}
       </div>
+
+      <Modal
+        open={pendingClear !== null}
+        onClose={() => {
+          if (!busyKey) setPendingClear(null);
+        }}
+        title={pendingClear ? `Clear ${pendingClear.label}?` : 'Confirm'}
+        subtitle="Your saved songs, lyrics, and chord edits will not be deleted."
+      >
+        {pendingClear && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--c-muted)' }}>
+              This will permanently remove <strong>{pendingClear.sizeText}</strong> from local cache.
+              You can re-download models anytime.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <Button variant="secondary" size="md" onClick={() => setPendingClear(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="md"
+                onClick={() => {
+                  const target = pendingClear;
+                  setPendingClear(null);
+                  void handleClearCache(target.target, target.label);
+                }}
+              >
+                <Trash2 size={14} /> Clear Now
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
