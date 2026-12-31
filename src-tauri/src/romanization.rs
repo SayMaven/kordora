@@ -43,6 +43,14 @@ const UNIDIC_URL: &str =
     "https://raw.githubusercontent.com/grapedjuice/aeri/main/assets/japanese/unidic.tsv";
 const MIN_UNIDIC_BYTES: usize = 100 * 1024;
 const PROGRESS_EVENT: &str = "romanization-download-progress";
+const PINYIN_PROGRESS_EVENT: &str = "pinyin-dict-progress";
+
+/// MDBG CC-CEDICT (CC BY-SA). Updated periodically, so validate by size and
+/// entry shape instead of a pinned checksum.
+const CEDICT_URL: &str =
+    "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.zip";
+const CEDICT_FILE_NAME: &str = "cedict_ts.u8";
+const MIN_CEDICT_BYTES: usize = 1024 * 1024;
 
 const HANGUL_CHO: [&str; 19] = [
     "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p",
@@ -82,6 +90,16 @@ pub struct RomanizationProgressEvent {
     pub message: String,
 }
 
+/// Whole-song CJK script. Kana anywhere forces Japanese so a kanji-only line
+/// in a Japanese lyric (for example `愛`) is not treated as Mandarin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScriptMode {
+    Japanese,
+    Korean,
+    Chinese,
+    Other,
+}
+
 struct DictEntry {
     reading: String,
     kind: String,
@@ -90,6 +108,13 @@ struct DictEntry {
 struct DictLookup {
     map: HashMap<String, Vec<DictEntry>>,
     max_bytes: usize,
+    max_chars: usize,
+    first_chars: HashSet<char>,
+}
+
+#[derive(Default)]
+struct CedictDict {
+    map: HashMap<String, String>,
     max_chars: usize,
     first_chars: HashSet<char>,
 }
@@ -114,6 +139,7 @@ struct JaWord {
 }
 
 static SEGMENTER_CACHE: OnceLock<Mutex<Option<(PathBuf, Segmenter)>>> = OnceLock::new();
+static CEDICT_CACHE: OnceLock<Mutex<Option<(PathBuf, CedictDict)>>> = OnceLock::new();
 
 fn new_command(program: &str) -> Command {
     #[cfg(target_os = "windows")]
@@ -138,6 +164,10 @@ fn ipadic_dir(model_cache_dir: &Path) -> PathBuf {
 
 fn unidic_path(model_cache_dir: &Path) -> PathBuf {
     rom_dir(model_cache_dir).join("unidic.tsv")
+}
+
+fn cedict_path(model_cache_dir: &Path) -> PathBuf {
+    rom_dir(model_cache_dir).join(CEDICT_FILE_NAME)
 }
 
 fn is_ipadic_complete(dir: &Path) -> bool {
@@ -547,6 +577,710 @@ pub fn delete_dict(model_cache_dir: &Path) -> KordoraResult<RomanizationDictStat
     Ok(dict_status(model_cache_dir))
 }
 
+fn emit_pinyin_progress(app: &AppHandle, stage: &str, percent: u8, message: impl Into<String>) {
+    let _ = app.emit(
+        PINYIN_PROGRESS_EVENT,
+        RomanizationProgressEvent {
+            stage: stage.to_string(),
+            percent,
+            message: message.into(),
+        },
+    );
+}
+
+fn clear_cedict_cache() {
+    if let Some(cache) = CEDICT_CACHE.get()
+        && let Ok(mut guard) = cache.lock()
+    {
+        *guard = None;
+    }
+}
+
+fn cedict_file_ready(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.len() >= MIN_CEDICT_BYTES as u64)
+        .unwrap_or(false)
+}
+
+pub fn pinyin_dict_status(model_cache_dir: &Path) -> RomanizationDictStatus {
+    let path = cedict_path(model_cache_dir);
+    let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let entry_count = if path.is_file() {
+        count_cedict_entries(&path)
+    } else {
+        0
+    };
+    RomanizationDictStatus {
+        installed: path.is_file() && size_bytes >= MIN_CEDICT_BYTES as u64 && entry_count > 0,
+        path: path.to_string_lossy().to_string(),
+        size_bytes,
+        entry_count,
+    }
+}
+
+fn count_cedict_entries(path: &Path) -> usize {
+    let Ok(file) = std::fs::File::open(path) else {
+        return 0;
+    };
+    BufReader::new(file)
+        .lines()
+        .filter(|line| match line {
+            Ok(text) => is_cedict_entry_line(text),
+            Err(_) => false,
+        })
+        .count()
+}
+
+fn is_cedict_entry_line(text: &str) -> bool {
+    let trimmed = text.trim().trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return false;
+    }
+    let Some(start) = trimmed.find(" [") else {
+        return false;
+    };
+    let after = &trimmed[start + 2..];
+    let Some(end) = after.find(']') else {
+        return false;
+    };
+    !trimmed[..start].trim().is_empty() && !after[..end].trim().is_empty()
+}
+
+pub fn detect_script_mode(lines: &[String]) -> ScriptMode {
+    script_mode_from_chars(lines.iter().flat_map(|line| line.chars()))
+}
+
+fn detect_script_mode_tokens(lines: &[Vec<String>]) -> ScriptMode {
+    script_mode_from_chars(lines.iter().flat_map(|line| line.iter().flat_map(|tok| tok.chars())))
+}
+
+fn script_mode_from_chars(chars: impl Iterator<Item = char>) -> ScriptMode {
+    let mut hangul = false;
+    let mut hanzi = false;
+    for ch in chars {
+        if is_japanese_kana(ch) {
+            return ScriptMode::Japanese;
+        }
+        if is_hangul_syllable(ch) {
+            hangul = true;
+        } else if is_kanji_like(ch) {
+            hanzi = true;
+        }
+    }
+    if hangul {
+        ScriptMode::Korean
+    } else if hanzi {
+        ScriptMode::Chinese
+    } else {
+        ScriptMode::Other
+    }
+}
+
+fn with_cedict<T>(model_cache_dir: &Path, f: impl FnOnce(Option<&CedictDict>) -> T) -> T {
+    let path = cedict_path(model_cache_dir);
+    if !cedict_file_ready(&path) {
+        return f(None);
+    }
+    let cache = CEDICT_CACHE.get_or_init(|| Mutex::new(None));
+    let Ok(mut guard) = cache.lock() else {
+        return f(None);
+    };
+    let stale = guard.as_ref().is_none_or(|(cached, _)| cached != &path);
+    if stale {
+        let loaded = load_cedict_file(&path);
+        *guard = Some((path, loaded));
+    }
+    match guard.as_ref() {
+        Some((_, dict)) if !dict.map.is_empty() => f(Some(dict)),
+        _ => f(None),
+    }
+}
+
+fn load_cedict_file(path: &Path) -> CedictDict {
+    let mut dict = CedictDict::default();
+    let Ok(file) = std::fs::File::open(path) else {
+        return dict;
+    };
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else {
+            continue;
+        };
+        ingest_cedict_line(&mut dict, &line);
+    }
+    dict
+}
+
+fn ingest_cedict_line(dict: &mut CedictDict, line: &str) {
+    let Some((trad, simp, pinyin)) = parse_cedict_line(line) else {
+        return;
+    };
+    let marked = numbered_pinyin_to_tone_marks(&pinyin);
+    if marked.is_empty() {
+        return;
+    }
+    insert_cedict_surface(dict, &trad, &marked);
+    if simp != trad {
+        insert_cedict_surface(dict, &simp, &marked);
+    }
+}
+
+fn parse_cedict_line(line: &str) -> Option<(String, String, String)> {
+    let trimmed = line.trim().trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let start = trimmed.find(" [")?;
+    let after = &trimmed[start + 2..];
+    let end = after.find(']')?;
+    let pinyin = after[..end].trim();
+    if pinyin.is_empty() {
+        return None;
+    }
+    let mut parts = trimmed[..start].split_whitespace();
+    let trad = parts.next()?;
+    let simp = parts.next().unwrap_or(trad);
+    Some((trad.to_string(), simp.to_string(), pinyin.to_string()))
+}
+
+fn insert_cedict_surface(dict: &mut CedictDict, surface: &str, pinyin: &str) {
+    if surface.is_empty() || pinyin.is_empty() || dict.map.contains_key(surface) {
+        return;
+    }
+    if let Some(first) = surface.chars().next() {
+        dict.first_chars.insert(first);
+    }
+    dict.max_chars = dict.max_chars.max(surface.chars().count());
+    dict.map.insert(surface.to_string(), pinyin.to_string());
+}
+
+impl CedictDict {
+    fn longest_match<'a>(&'a self, chars: &[char], start: usize) -> Option<(usize, &'a str)> {
+        if self.max_chars == 0 || start >= chars.len() || !self.first_chars.contains(&chars[start])
+        {
+            return None;
+        }
+        let limit = self.max_chars.min(chars.len() - start);
+        let mut buffer = String::new();
+        let mut best: Option<(usize, &'a str)> = None;
+        for len in 1..=limit {
+            buffer.push(chars[start + len - 1]);
+            if let Some(py) = self.map.get(&buffer) {
+                best = Some((len, py.as_str()));
+            }
+        }
+        best
+    }
+}
+
+/// `pin1 yin1` -> `pīn yīn`. Tone 5 is neutral. `u:` and `v` are ü.
+fn numbered_pinyin_to_tone_marks(pinyin: &str) -> String {
+    pinyin
+        .split_whitespace()
+        .map(syllable_to_tone_marks)
+        .filter(|syl| !syl.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn syllable_to_tone_marks(raw: &str) -> String {
+    let normalized = normalize_pinyin_umlaut(raw);
+    let mut chars: Vec<char> = normalized.chars().collect();
+    let tone = chars
+        .last()
+        .and_then(|c| c.to_digit(10))
+        .filter(|d| (1..=5).contains(d))
+        .unwrap_or(0);
+    if tone > 0 {
+        chars.pop();
+    }
+    if chars.is_empty() || tone == 0 || tone == 5 {
+        return chars.into_iter().collect();
+    }
+    apply_tone_mark(&chars, tone as u8)
+}
+
+fn normalize_pinyin_umlaut(syl: &str) -> String {
+    let chars: Vec<char> = syl.chars().collect();
+    let mut out = String::with_capacity(syl.len());
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            'u' | 'U' if chars.get(i + 1) == Some(&':') => {
+                out.push(if chars[i] == 'U' { 'Ü' } else { 'ü' });
+                i += 2;
+            }
+            'v' => {
+                out.push('ü');
+                i += 1;
+            }
+            'V' => {
+                out.push('Ü');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn apply_tone_mark(chars: &[char], tone: u8) -> String {
+    let Some(idx) = tone_vowel_index(chars) else {
+        return chars.iter().collect();
+    };
+    let Some(marked) = tone_marked_vowel(chars[idx], tone) else {
+        return chars.iter().collect();
+    };
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| if i == idx { marked } else { c })
+        .collect()
+}
+
+/// a/e win, then o in `ou`, otherwise the last vowel (`ui`/`iu`/`uo`).
+fn tone_vowel_index(chars: &[char]) -> Option<usize> {
+    if let Some(i) = chars.iter().position(|c| c.eq_ignore_ascii_case(&'a')) {
+        return Some(i);
+    }
+    if let Some(i) = chars.iter().position(|c| c.eq_ignore_ascii_case(&'e')) {
+        return Some(i);
+    }
+    if let Some(i) = chars.windows(2).position(|pair| {
+        pair[0].eq_ignore_ascii_case(&'o') && pair[1].eq_ignore_ascii_case(&'u')
+    }) {
+        return Some(i);
+    }
+    chars.iter().rposition(|c| is_pinyin_vowel(*c))
+}
+
+fn is_pinyin_vowel(c: char) -> bool {
+    matches!(
+        c,
+        'a' | 'e' | 'i' | 'o' | 'u' | 'ü' | 'A' | 'E' | 'I' | 'O' | 'U' | 'Ü'
+    )
+}
+
+fn tone_marked_vowel(vowel: char, tone: u8) -> Option<char> {
+    let marks: &[char] = match vowel {
+        'a' => &['ā', 'á', 'ǎ', 'à'],
+        'e' => &['ē', 'é', 'ě', 'è'],
+        'i' => &['ī', 'í', 'ǐ', 'ì'],
+        'o' => &['ō', 'ó', 'ǒ', 'ò'],
+        'u' => &['ū', 'ú', 'ǔ', 'ù'],
+        'ü' => &['ǖ', 'ǘ', 'ǚ', 'ǜ'],
+        'A' => &['Ā', 'Á', 'Ǎ', 'À'],
+        'E' => &['Ē', 'É', 'Ě', 'È'],
+        'I' => &['Ī', 'Í', 'Ǐ', 'Ì'],
+        'O' => &['Ō', 'Ó', 'Ǒ', 'Ò'],
+        'U' => &['Ū', 'Ú', 'Ǔ', 'Ù'],
+        'Ü' => &['Ǖ', 'Ǘ', 'Ǚ', 'Ǜ'],
+        _ => return None,
+    };
+    let index = usize::from(tone.checked_sub(1)?);
+    marks.get(index).copied()
+}
+
+fn usable_cedict(dict: Option<&CedictDict>) -> Option<&CedictDict> {
+    dict.filter(|d| !d.map.is_empty())
+}
+
+fn romanize_chinese_line(line: &str, dict: Option<&CedictDict>) -> String {
+    if !line.chars().any(is_kanji_like) {
+        return String::new();
+    }
+    let Some(dict) = usable_cedict(dict) else {
+        return line.trim().to_string();
+    };
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if is_kanji_like(chars[i]) {
+            let start = i;
+            i += 1;
+            while i < chars.len() && is_kanji_like(chars[i]) {
+                i += 1;
+            }
+            push_separated(&mut out, &pinyin_for_hanzi_run(&chars[start..i], dict));
+            continue;
+        }
+        push_chinese_other(&mut out, chars[i]);
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn pinyin_for_hanzi_run(chars: &[char], dict: &CedictDict) -> String {
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some((len, py)) = dict.longest_match(chars, i) {
+            parts.push(py.to_string());
+            i += len;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < chars.len() && dict.longest_match(chars, i).is_none() {
+            i += 1;
+        }
+        parts.push(chars[start..i].iter().collect());
+    }
+    parts.join(" ")
+}
+
+fn push_separated(out: &mut String, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if out.chars().last().is_some_and(|c| !c.is_whitespace()) {
+        out.push(' ');
+    }
+    out.push_str(text);
+}
+
+fn push_chinese_other(out: &mut String, ch: char) {
+    match ch {
+        '，' | '、' => out.push_str(", "),
+        '。' => out.push_str(". "),
+        '！' => out.push_str("! "),
+        '？' => out.push_str("? "),
+        '「' | '」' | '『' | '』' => out.push('"'),
+        '【' => out.push('['),
+        '】' => out.push(']'),
+        '・' => out.push(' '),
+        '〜' | '～' => out.push('~'),
+        '　' => out.push(' '),
+        c => out.push(c),
+    }
+}
+
+fn romanize_chinese_tokens(tokens: &[String], dict: Option<&CedictDict>) -> Vec<String> {
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    if !tokens.iter().any(|tok| tok.chars().any(is_kanji_like)) {
+        return vec![String::new(); tokens.len()];
+    }
+    let Some(dict) = usable_cedict(dict) else {
+        return tokens
+            .iter()
+            .map(|tok| {
+                if tok.chars().any(is_kanji_like) {
+                    tok.clone()
+                } else {
+                    String::new()
+                }
+            })
+            .collect();
+    };
+
+    let mut full = String::new();
+    let mut ranges = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        let start = full.len();
+        full.push_str(tok);
+        ranges.push((start, full.len()));
+    }
+    let mut out = vec![String::new(); tokens.len()];
+    let chars: Vec<(usize, char)> = full.char_indices().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if !is_kanji_like(chars[i].1) {
+            i += 1;
+            continue;
+        }
+        let start_i = i;
+        i += 1;
+        while i < chars.len() && is_kanji_like(chars[i].1) {
+            i += 1;
+        }
+        apply_cedict_span(&mut out, &ranges, &chars[start_i..i], dict);
+    }
+    out.into_iter().map(|s| s.trim().to_string()).collect()
+}
+
+fn apply_cedict_span(
+    out: &mut [String],
+    ranges: &[(usize, usize)],
+    chars: &[(usize, char)],
+    dict: &CedictDict,
+) {
+    let surfaces: Vec<char> = chars.iter().map(|(_, c)| *c).collect();
+    let mut i = 0;
+    while i < surfaces.len() {
+        if let Some((len, py)) = dict.longest_match(&surfaces, i) {
+            let syllables: Vec<&str> = py.split_whitespace().collect();
+            let slice = &chars[i..i + len];
+            if syllables.len() == slice.len() {
+                for (syl, (byte_start, _)) in syllables.iter().zip(slice) {
+                    append_to_token_at(out, ranges, *byte_start, syl);
+                }
+            } else {
+                let byte_start = slice[0].0;
+                let byte_end = slice
+                    .last()
+                    .map(|(b, c)| b + c.len_utf8())
+                    .unwrap_or(byte_start);
+                distribute_pinyin_syllables(out, ranges, byte_start, byte_end, &syllables);
+            }
+            i += len;
+            continue;
+        }
+        let (byte_start, ch) = chars[i];
+        append_to_token_at(out, ranges, byte_start, &ch.to_string());
+        i += 1;
+    }
+}
+
+fn append_to_token_at(
+    out: &mut [String],
+    ranges: &[(usize, usize)],
+    byte_start: usize,
+    text: &str,
+) {
+    let Some(idx) = ranges
+        .iter()
+        .position(|&(start, end)| byte_start >= start && byte_start < end)
+    else {
+        return;
+    };
+    append_to_token(out, idx, text);
+}
+
+fn append_to_token(out: &mut [String], idx: usize, text: &str) {
+    let text = text.trim();
+    if text.is_empty() || idx >= out.len() {
+        return;
+    }
+    if !out[idx].is_empty() && !out[idx].ends_with(' ') {
+        out[idx].push(' ');
+    }
+    out[idx].push_str(text);
+}
+
+fn distribute_pinyin_syllables(
+    out: &mut [String],
+    ranges: &[(usize, usize)],
+    byte_start: usize,
+    byte_end: usize,
+    syllables: &[&str],
+) {
+    if syllables.is_empty() || byte_end <= byte_start {
+        return;
+    }
+    let overlapping: Vec<(usize, usize)> = ranges
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &(start, end))| {
+            let overlap = end.min(byte_end).saturating_sub(start.max(byte_start));
+            if overlap > 0 {
+                Some((idx, overlap))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if overlapping.is_empty() {
+        return;
+    }
+    if overlapping.len() == 1 || syllables.len() == 1 {
+        append_to_token(out, overlapping[0].0, &syllables.join(" "));
+        return;
+    }
+    let total_bytes = overlapping.iter().map(|(_, n)| *n).sum::<usize>().max(1);
+    let mut cursor = 0usize;
+    let mut acc = 0usize;
+    for (pos, &(idx, weight)) in overlapping.iter().enumerate() {
+        acc += weight;
+        let end = if pos + 1 == overlapping.len() {
+            syllables.len()
+        } else {
+            (acc * syllables.len() / total_bytes).clamp(cursor, syllables.len())
+        };
+        if end > cursor {
+            append_to_token(out, idx, &syllables[cursor..end].join(" "));
+            cursor = end;
+        }
+    }
+    if cursor < syllables.len()
+        && let Some(&(idx, _)) = overlapping.last()
+    {
+        append_to_token(out, idx, &syllables[cursor..].join(" "));
+    }
+}
+
+fn find_cedict_file(dir: &Path) -> Option<PathBuf> {
+    let mut fallback = None;
+    let mut stack = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((current, depth)) = stack.pop() {
+        let preferred = current.join(CEDICT_FILE_NAME);
+        if preferred.is_file() {
+            return Some(preferred);
+        }
+        if depth >= 3 {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push((path, depth + 1));
+                continue;
+            }
+            if fallback.is_none()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("u8"))
+            {
+                fallback = Some(path);
+            }
+        }
+    }
+    fallback
+}
+
+fn validate_cedict_file(path: &Path) -> KordoraResult<()> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() || meta.len() < MIN_CEDICT_BYTES as u64 {
+        return Err(KordoraError::InvalidInput(
+            "File CC-CEDICT tidak valid atau terlalu kecil.".to_string(),
+        ));
+    }
+    let file = std::fs::File::open(path)?;
+    let valid = BufReader::new(file)
+        .lines()
+        .any(|line| line.is_ok_and(|text| is_cedict_entry_line(&text)));
+    if !valid {
+        return Err(KordoraError::InvalidInput(
+            "File CC-CEDICT tidak berisi entri yang valid.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn install_cedict_file(src: &Path, dest: &Path) -> KordoraResult<()> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let part = dest.with_file_name(format!("{CEDICT_FILE_NAME}.part"));
+    let backup = dest.with_file_name(format!("{CEDICT_FILE_NAME}.bak"));
+    std::fs::copy(src, &part)?;
+    if !dest.exists() {
+        if let Err(err) = std::fs::rename(&part, dest) {
+            let _ = std::fs::remove_file(&part);
+            return Err(err.into());
+        }
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&backup);
+    if let Err(err) = std::fs::rename(dest, &backup) {
+        let _ = std::fs::remove_file(&part);
+        return Err(err.into());
+    }
+    if let Err(err) = std::fs::rename(&part, dest) {
+        let _ = std::fs::rename(&backup, dest);
+        return Err(err.into());
+    }
+    let _ = std::fs::remove_file(&backup);
+    Ok(())
+}
+
+pub async fn download_pinyin_dict(
+    app: &AppHandle,
+    model_cache_dir: &Path,
+) -> KordoraResult<RomanizationDictStatus> {
+    emit_pinyin_progress(app, "start", 5, "Preparing CC-CEDICT download...");
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .user_agent("Kordora/0.2 (https://github.com/SayMaven/kordora)")
+        .build()
+        .map_err(|err| KordoraError::InvalidInput(format!("HTTP client error: {err}")))?;
+
+    emit_pinyin_progress(app, "download", 20, "Downloading CC-CEDICT dictionary...");
+    let resp = client
+        .get(CEDICT_URL)
+        .header("Accept-Encoding", "identity")
+        .send()
+        .await
+        .map_err(|err| KordoraError::InvalidInput(format!("Gagal mengunduh CC-CEDICT: {err}")))?;
+    if !resp.status().is_success() {
+        return Err(KordoraError::InvalidInput(format!(
+            "Gagal mengunduh CC-CEDICT (HTTP {})",
+            resp.status()
+        )));
+    }
+    let zip_bytes = resp.bytes().await.map_err(|err| {
+        KordoraError::InvalidInput(format!("Gagal membaca unduhan CC-CEDICT: {err}"))
+    })?;
+    if zip_bytes.len() < MIN_CEDICT_BYTES {
+        return Err(KordoraError::InvalidInput(
+            "Ukuran arsip CC-CEDICT tidak valid.".to_string(),
+        ));
+    }
+
+    let base_dir = rom_dir(model_cache_dir);
+    std::fs::create_dir_all(&base_dir)?;
+    let zip_path = base_dir.join("cedict_ts.zip");
+    let extract_dir = base_dir.join(".cedict-extract");
+    let _ = std::fs::remove_dir_all(&extract_dir);
+    std::fs::create_dir_all(&extract_dir)?;
+    std::fs::write(&zip_path, &zip_bytes)?;
+
+    emit_pinyin_progress(app, "extract", 60, "Extracting CC-CEDICT...");
+    let extract_res = extract_zip_archive(&zip_path, &extract_dir);
+    let _ = std::fs::remove_file(&zip_path);
+    if let Err(err) = extract_res {
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        return Err(err);
+    }
+
+    let found = match find_cedict_file(&extract_dir) {
+        Some(path) => path,
+        None => {
+            let _ = std::fs::remove_dir_all(&extract_dir);
+            return Err(KordoraError::InvalidInput(
+                "File CC-CEDICT tidak ditemukan di dalam arsip.".to_string(),
+            ));
+        }
+    };
+    emit_pinyin_progress(app, "verify", 80, "Verifying CC-CEDICT entries...");
+    if let Err(err) = validate_cedict_file(&found) {
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        return Err(err);
+    }
+    let target = cedict_path(model_cache_dir);
+    let install_res = install_cedict_file(&found, &target);
+    let _ = std::fs::remove_dir_all(&extract_dir);
+    install_res?;
+    clear_cedict_cache();
+
+    emit_pinyin_progress(app, "done", 100, "Mandarin Pinyin dictionary ready.");
+    Ok(pinyin_dict_status(model_cache_dir))
+}
+
+pub fn delete_pinyin_dict(model_cache_dir: &Path) -> KordoraResult<RomanizationDictStatus> {
+    clear_cedict_cache();
+    let path = cedict_path(model_cache_dir);
+    let extras = [
+        path.clone(),
+        path.with_file_name(format!("{CEDICT_FILE_NAME}.part")),
+        path.with_file_name(format!("{CEDICT_FILE_NAME}.bak")),
+    ];
+    for extra in extras {
+        if extra.is_file() {
+            std::fs::remove_file(extra)?;
+        }
+    }
+    Ok(pinyin_dict_status(model_cache_dir))
+}
+
 fn with_segmenter<T>(
     model_cache_dir: &Path,
     f: impl FnOnce(&Segmenter) -> T,
@@ -568,6 +1302,18 @@ fn with_segmenter<T>(
 }
 
 pub fn romanize_lines(lines: &[String], model_cache_dir: &Path) -> Vec<String> {
+    if detect_script_mode(lines) == ScriptMode::Chinese {
+        return with_cedict(model_cache_dir, |cedict| {
+            lines
+                .iter()
+                .map(|line| romanize_chinese_line(line, cedict))
+                .collect()
+        });
+    }
+    romanize_lines_with_japanese(lines, model_cache_dir)
+}
+
+fn romanize_lines_with_japanese(lines: &[String], model_cache_dir: &Path) -> Vec<String> {
     let unidic_file = unidic_path(model_cache_dir);
     let unidic = if unidic_file.is_file() {
         Some(load_dict(&unidic_file))
@@ -591,6 +1337,21 @@ pub fn romanize_lines(lines: &[String], model_cache_dir: &Path) -> Vec<String> {
 }
 
 pub fn romanize_token_lines(
+    lines: &[Vec<String>],
+    model_cache_dir: &Path,
+) -> Vec<Vec<String>> {
+    if detect_script_mode_tokens(lines) == ScriptMode::Chinese {
+        return with_cedict(model_cache_dir, |cedict| {
+            lines
+                .iter()
+                .map(|tokens| romanize_chinese_tokens(tokens, cedict))
+                .collect()
+        });
+    }
+    romanize_token_lines_with_japanese(lines, model_cache_dir)
+}
+
+fn romanize_token_lines_with_japanese(
     lines: &[Vec<String>],
     model_cache_dir: &Path,
 ) -> Vec<Vec<String>> {
@@ -1818,5 +2579,117 @@ mod tests {
         assert!(!status.installed);
         assert_eq!(status.entry_count, 0);
         assert_eq!(status.size_bytes, 0);
+    }
+
+    fn test_cedict(pairs: &[(&str, &str)]) -> CedictDict {
+        let mut dict = CedictDict::default();
+        for (surface, numbered) in pairs {
+            insert_cedict_surface(
+                &mut dict,
+                surface,
+                &super::numbered_pinyin_to_tone_marks(numbered),
+            );
+        }
+        dict
+    }
+
+    #[test]
+    fn numbered_pinyin_to_tone_marks() {
+        assert_eq!(super::numbered_pinyin_to_tone_marks("pin1 yin1"), "pīn yīn");
+        assert_eq!(super::numbered_pinyin_to_tone_marks("ping2 guo3"), "píng guǒ");
+        assert_eq!(super::numbered_pinyin_to_tone_marks("nu:3"), "nǚ");
+        assert_eq!(super::numbered_pinyin_to_tone_marks("lv3"), "lǚ");
+        assert_eq!(super::numbered_pinyin_to_tone_marks("ma5"), "ma");
+    }
+
+    #[test]
+    fn cedict_line_indexes_traditional_and_simplified() {
+        assert!(!is_cedict_entry_line("# CC-CEDICT"));
+        assert!(!is_cedict_entry_line(""));
+        assert!(is_cedict_entry_line("蘋果 苹果 [ping2 guo3] /apple/"));
+        let mut dict = CedictDict::default();
+        ingest_cedict_line(&mut dict, "# comment [nope1]");
+        ingest_cedict_line(&mut dict, "蘋果 苹果 [ping2 guo3] /apple/");
+        assert_eq!(
+            dict.longest_match(&['苹', '果'], 0).map(|(_, py)| py),
+            Some("píng guǒ")
+        );
+        assert_eq!(
+            dict.longest_match(&['蘋', '果'], 0).map(|(_, py)| py),
+            Some("píng guǒ")
+        );
+    }
+
+    #[test]
+    fn mandarin_line_uses_pinyin_not_japanese_kanji() {
+        let dict = test_cedict(&[
+            ("有点甜", "you3 dian3 tian2"),
+            ("颗", "ke1"),
+            ("苹果", "ping2 guo3"),
+            ("等你", "deng3 ni3"),
+            ("门前", "men2 qian2"),
+            ("经过", "jing1 guo4"),
+            ("你的", "ni3 de5"),
+            ("手中", "shou3 zhong1"),
+        ]);
+        let line = "有点甜 一颗苹果在你的手中 等你门前经过";
+        let out = romanize_chinese_line(line, Some(&dict));
+        assert!(out.contains("yǒu diǎn tián"), "{out}");
+        assert!(out.contains("kē"), "{out}");
+        assert!(out.contains("píng guǒ"), "{out}");
+        assert!(out.contains("nǐ de"), "{out}");
+        assert!(out.contains("shǒu zhōng"), "{out}");
+        assert!(out.contains("děng nǐ"), "{out}");
+        assert!(out.contains("mén qián"), "{out}");
+        assert!(out.contains("jīng guò"), "{out}");
+        let lower = out.to_lowercase();
+        assert!(!lower.contains("ringo"), "{out}");
+        assert!(!lower.contains("shuchuu"), "{out}");
+        assert!(!lower.contains("kai"), "{out}");
+
+        let tokens = romanize_chinese_tokens(
+            &["有点".to_string(), "甜的".to_string(), "苹果".to_string()],
+            Some(&dict),
+        );
+        assert_eq!(tokens[0], "yǒu diǎn");
+        assert_eq!(tokens[1], "tián 的");
+        assert_eq!(tokens[2], "píng guǒ");
+    }
+
+    #[test]
+    fn mandarin_without_cedict_does_not_use_japanese_ipadic() {
+        let lines = vec![
+            "苹果".to_string(),
+            "你的手中有一颗苹果".to_string(),
+        ];
+        assert_eq!(detect_script_mode(&lines), ScriptMode::Chinese);
+        let out = romanize_lines(&lines, Path::new("missing-romanization-cache"));
+        assert_eq!(out[0], "苹果");
+        assert_eq!(out[1], "你的手中有一颗苹果");
+        for line in &out {
+            let lower = line.to_lowercase();
+            assert!(!lower.contains("ringo"), "{line}");
+            assert!(!lower.contains("shuchuu"), "{line}");
+            assert!(!lower.contains("kai"), "{line}");
+        }
+        let tokens = romanize_token_lines(
+            &[vec!["苹果".to_string(), "手中".to_string()]],
+            Path::new("missing-romanization-cache"),
+        );
+        assert_eq!(tokens, vec![vec!["苹果".to_string(), "手中".to_string()]]);
+    }
+
+    #[test]
+    fn japanese_song_with_kanji_only_line_stays_japanese() {
+        assert_eq!(
+            detect_script_mode(&["愛".to_string()]),
+            ScriptMode::Chinese
+        );
+        let song = vec!["ありがとう".to_string(), "愛".to_string()];
+        assert_eq!(detect_script_mode(&song), ScriptMode::Japanese);
+        let out = romanize_lines(&song, Path::new("missing-romanization-cache"));
+        assert_eq!(out[0], "arigatou");
+        assert_eq!(out[1], "");
+        assert_ne!(out[1], "愛");
     }
 }

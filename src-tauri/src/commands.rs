@@ -1096,6 +1096,24 @@ pub fn delete_romanization_dict(app: AppHandle) -> KordoraResult<crate::romaniza
 }
 
 #[tauri::command]
+pub fn check_pinyin_dict(app: AppHandle) -> KordoraResult<crate::romanization::RomanizationDictStatus> {
+    let cache_dir = model_cache_dir_for(&app)?;
+    Ok(crate::romanization::pinyin_dict_status(&cache_dir))
+}
+
+#[tauri::command]
+pub async fn download_pinyin_dict(app: AppHandle) -> KordoraResult<crate::romanization::RomanizationDictStatus> {
+    let cache_dir = model_cache_dir_for(&app)?;
+    crate::romanization::download_pinyin_dict(&app, &cache_dir).await
+}
+
+#[tauri::command]
+pub fn delete_pinyin_dict(app: AppHandle) -> KordoraResult<crate::romanization::RomanizationDictStatus> {
+    let cache_dir = model_cache_dir_for(&app)?;
+    crate::romanization::delete_pinyin_dict(&cache_dir)
+}
+
+#[tauri::command]
 pub fn romanize_lyric_lines(app: AppHandle, lines: Vec<String>) -> KordoraResult<Vec<String>> {
     let cache_dir = model_cache_dir_for(&app)?;
     Ok(crate::romanization::romanize_lines(&lines, &cache_dir))
