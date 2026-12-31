@@ -115,6 +115,7 @@ struct DictLookup {
 #[derive(Default)]
 struct CedictDict {
     map: HashMap<String, String>,
+    proper_surfaces: HashSet<String>,
     max_chars: usize,
     first_chars: HashSet<char>,
 }
@@ -714,13 +715,17 @@ fn ingest_cedict_line(dict: &mut CedictDict, line: &str) {
     let Some((trad, simp, pinyin)) = parse_cedict_line(line) else {
         return;
     };
-    let marked = numbered_pinyin_to_tone_marks(&pinyin);
+    let is_proper = pinyin
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase());
+    let marked = numbered_pinyin_to_tone_marks(&pinyin).to_lowercase();
     if marked.is_empty() {
         return;
     }
-    insert_cedict_surface(dict, &trad, &marked);
+    insert_cedict_surface(dict, &trad, &marked, is_proper);
     if simp != trad {
-        insert_cedict_surface(dict, &simp, &marked);
+        insert_cedict_surface(dict, &simp, &marked, is_proper);
     }
 }
 
@@ -742,8 +747,18 @@ fn parse_cedict_line(line: &str) -> Option<(String, String, String)> {
     Some((trad.to_string(), simp.to_string(), pinyin.to_string()))
 }
 
-fn insert_cedict_surface(dict: &mut CedictDict, surface: &str, pinyin: &str) {
-    if surface.is_empty() || pinyin.is_empty() || dict.map.contains_key(surface) {
+fn insert_cedict_surface(dict: &mut CedictDict, surface: &str, pinyin: &str, is_proper: bool) {
+    if surface.is_empty() || pinyin.is_empty() {
+        return;
+    }
+    // Skip non-Hanzi symbols such as Bopomofo/Zhuyin (`ㄧ`) that appear in CC-CEDICT.
+    if !surface.chars().any(is_kanji_like) {
+        return;
+    }
+    if dict.map.contains_key(surface) {
+        if !is_proper && dict.proper_surfaces.remove(surface) {
+            dict.map.insert(surface.to_string(), pinyin.to_string());
+        }
         return;
     }
     if let Some(first) = surface.chars().next() {
@@ -751,6 +766,9 @@ fn insert_cedict_surface(dict: &mut CedictDict, surface: &str, pinyin: &str) {
     }
     dict.max_chars = dict.max_chars.max(surface.chars().count());
     dict.map.insert(surface.to_string(), pinyin.to_string());
+    if is_proper {
+        dict.proper_surfaces.insert(surface.to_string());
+    }
 }
 
 impl CedictDict {
@@ -2588,6 +2606,7 @@ mod tests {
                 &mut dict,
                 surface,
                 &super::numbered_pinyin_to_tone_marks(numbered),
+                false,
             );
         }
         dict
@@ -2600,6 +2619,22 @@ mod tests {
         assert_eq!(super::numbered_pinyin_to_tone_marks("nu:3"), "nǚ");
         assert_eq!(super::numbered_pinyin_to_tone_marks("lv3"), "lǚ");
         assert_eq!(super::numbered_pinyin_to_tone_marks("ma5"), "ma");
+    }
+
+    #[test]
+    fn cedict_prefers_common_lowercase_over_surname_and_skips_bopomofo() {
+        let mut dict = super::CedictDict::default();
+        super::ingest_cedict_line(&mut dict, "花 花 [Hua1] /surname Hua/");
+        super::ingest_cedict_line(&mut dict, "花 花 [hua1] /flower/");
+        super::ingest_cedict_line(&mut dict, "從 从 [Cong2] /surname Cong/");
+        super::ingest_cedict_line(&mut dict, "從 从 [cong2] /from/");
+        super::ingest_cedict_line(&mut dict, "年 年 [Nian2] /surname Nian/");
+        super::ingest_cedict_line(&mut dict, "ㄧ ㄧ [yi1] /bopomofo/");
+
+        assert_eq!(dict.map.get("花").map(String::as_str), Some("huā"));
+        assert_eq!(dict.map.get("从").map(String::as_str), Some("cóng"));
+        assert_eq!(dict.map.get("年").map(String::as_str), Some("nián"));
+        assert!(!dict.map.contains_key("ㄧ"));
     }
 
     #[test]
