@@ -1435,11 +1435,14 @@ export function SongStudioView({
         alignLanguage === 'auto' ? undefined : alignLanguage,
       );
       setManualLrcText(res.syncedLrc);
+      const hasWordLines =
+        Array.isArray(res.timedLines) && res.timedLines.length > 0 && res.syncType === 'word';
       await applyLyricsToSong(
         {
           syncedLrc: res.syncedLrc,
           source: 'whisper',
-          syncType: 'line',
+          syncType: hasWordLines ? 'word' : 'line',
+          timedLines: hasWordLines ? res.timedLines : undefined,
         },
         0,
       );

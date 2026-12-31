@@ -121,19 +121,72 @@ def align_plain_lyrics(
         vad=use_vad,
     )
 
-    emit_progress("format", 90, "Menyusun format LRC...")
+    emit_progress("format", 90, "Menyusun format LRC & word timestamps...")
     lrc_lines: list[str] = []
+    timed_lines: list[dict] = []
+    has_word_sync = False
     last_ts = 0.0
     for idx, orig_line in enumerate(raw_lines):
-        if idx < len(result.segments):
-            ts = float(result.segments[idx].start)
+        seg = result.segments[idx] if idx < len(result.segments) else None
+        if seg is not None:
+            ts = float(seg.start)
             if ts < last_ts:
                 ts = last_ts + 0.1
+            seg_end = float(getattr(seg, "end", ts + 2.0))
+            if seg_end <= ts:
+                seg_end = ts + 0.5
         else:
             ts = last_ts + 2.0
+            seg_end = ts + 2.0
         last_ts = ts
         lrc_lines.append(f"{format_lrc_timestamp(ts)} {orig_line}")
 
+        parts: list[dict] = []
+        raw_words = getattr(seg, "words", None) if seg is not None else None
+        if raw_words:
+            for w in raw_words:
+                w_text = str(getattr(w, "word", "") or "")
+                if not w_text or not w_text.strip():
+                    continue
+                if not parts:
+                    w_text = w_text.lstrip()
+                w_start = max(ts, float(getattr(w, "start", ts)))
+                w_end = max(w_start, float(getattr(w, "end", w_start)))
+                start_ms = int(round(w_start * 1000.0))
+                dur_ms = int(round((w_end - w_start) * 1000.0))
+                parts.append(
+                    {
+                        "startMs": start_ms,
+                        "durMs": dur_ms,
+                        "text": w_text,
+                        "bg": False,
+                    }
+                )
+
+        # Verify we truly have >= 2 distinct positive-duration parts
+        valid_starts = {
+            p["startMs"] for p in parts if p["durMs"] > 0 and p["text"].strip()
+        }
+        line_word_synced = len(valid_starts) >= 2
+        if line_word_synced:
+            has_word_sync = True
+
+        # Keep original text cleanly if word parts are not usable
+        line_start_ms = int(round(ts * 1000.0))
+        line_dur_ms = max(100, int(round((seg_end - ts) * 1000.0)))
+        timed_lines.append(
+            {
+                "startMs": line_start_ms,
+                "durMs": line_dur_ms,
+                "text": orig_line,
+                "parts": parts if line_word_synced else [],
+                "romanization": None,
+                "section": None,
+                "instrumental": False,
+            }
+        )
+
+    sync_type = "word" if has_word_sync else "line"
     emit_progress("done", 100, "Sinkronisasi lirik selesai.")
     return {
         "syncedLrc": "\n".join(lrc_lines),
@@ -141,6 +194,8 @@ def align_plain_lyrics(
         "model": model_name,
         "usedVocalStem": used_vocal_stem,
         "language": lang or "auto",
+        "syncType": sync_type,
+        "timedLines": timed_lines if has_word_sync else [],
     }
 
 

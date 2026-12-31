@@ -35,6 +35,14 @@ pub struct LyricAlignmentResult {
     pub model: String,
     pub used_vocal_stem: bool,
     pub language: String,
+    #[serde(default = "default_line_sync")]
+    pub sync_type: String,
+    #[serde(default)]
+    pub timed_lines: Vec<crate::lyrics::TimedLyricLine>,
+}
+
+fn default_line_sync() -> String {
+    "line".to_string()
 }
 
 #[derive(Debug, Deserialize)]

@@ -43,12 +43,12 @@ Most guitarists bounce between clutter-filled chord websites (pop-up ads, wrong 
   Your songs, ChordPro sheets, custom voicings, downloaded audio, karaoke stems, and practice logs live inside a local SQLite database (`kordora.db`) on your machine. Once set up, your entire library works offline.
 - **Hands-Free Practice That Actually Follows the Music**
   Instead of fighting static text tabs, **Song Studio** pairs a **Live Chord HUD** (*Now / Next / Up Next*) with synchronized chord diagrams directly above the lyrics, **Auto-Follow** scrolling, playback speed control, **A–B loop** sections, **BPM metronome**, and a zero-clutter **Focus Mode**.
-- **Built-In Local AI Transcription & Backing Track Creation**
-  Drop in a local audio file or YouTube link to automatically detect chords (**BTC Transformer**, **CREMA ONNX**, or fast **Chroma DSP**), strip vocals for backing-track/karaoke practice (**Demucs**), fetch lyrics (**LRCLIB**), or auto-align plain lyrics to audio (**Whisper + Silero VAD**) — with manual timeline editing if you want to refine every beat.
+- **Built-In Local AI Transcription, Word-Sync Lyrics & Backing Tracks**
+  Drop in a local audio file or YouTube link to automatically detect chords (**BTC Transformer**, **CREMA ONNX**, or fast **Chroma DSP**), strip vocals for backing-track/karaoke practice (**Demucs**), fetch **word-synced lyrics** (**Unison**, **NetEase**, **LRCLIB**) with karaoke sweep and offline Japanese **romanization** (optional **IPADIC + UniDic** dictionary), or auto-align plain lyrics to audio with **Whisper word-level timestamps** (`stable-whisper`) — with manual timeline editing and precise ms lyric offset.
 - **Real Guitar Music Engine (Not Static Chord Images)**
   Every chord diagram is dynamically computed across **58 chord qualities** and **6 tunings** (*Standard*, *Drop D*, *Half-Step Down*, *DADGAD*, *Open G*, *Open D*) plus custom tunings. Flip **Capo**, **Transpose**, **Easy Chords** (beginner-friendly simplification), or **Left-Handed Mode**, and every diagram updates cleanly in real time.
 - **Calm, Eye-Friendly Studio Design (OKLCH)**
-  Switch effortlessly between *Warm Studio Paper* (glare-free light mode for daytime sheet reading) and *Midnight Amp* (dark mode for night/stage practice), with **5 curated OKLCH accent palettes** (*Cobalt*, *Sunburst*, *Emerald*, *Violet*, *Crimson*).
+  Switch effortlessly between *Warm Studio Paper* (glare-free light mode for daytime sheet reading) and *Midnight Amp* (dark mode for night/stage practice), with **5 curated OKLCH accent palettes** (*Cobalt*, *Sunburst*, *Emerald*, *Violet*, *Crimson*) plus optional **From the Cover** album-art accents.
 - **Native Desktop Performance**
   Built with **Tauri v2 + Rust** using the OS WebView instead of bundling a separate browser runtime, keeping startup responsive and system overhead low.
 
@@ -68,12 +68,12 @@ Most guitarists bounce between clutter-filled chord websites (pop-up ads, wrong 
 
 ## Inside the 6 Workspaces
 
-1. **Library** — Search songs instantly with full-text search, or import `.cho`/`.chopro`/`.crd`/`.txt` (ChordPro), `.kordora.json`, local audio files, or YouTube URLs.
-2. **Song Studio** — Play along with synchronized chord diagrams, Live Chord HUD, **Capo & Transpose** (with sounding-key readout), **Easy Chords**, **Auto-Follow**, **Focus Mode**, **Demucs** vocal toggle, interactive ChordPro editor, and timeline segment editor.
-3. **Chord & Fret Lab** — Inspect alternate chord shapes across the neck, explore **7 scale/mode maps**, identify chords by clicking frets (**Reverse Chord Finder**), strum/pluck previews with Web Audio, and tune up with the **Real-Time Pitch Tuner**.
-4. **Collections** — Bookmark favorite voicings or save your own custom chord fingerings into reusable collections.
-5. **Practice** — Time focused practice sessions, jot down progress notes, and review daily consistency on an activity heatmap.
-6. **Settings** — Customize Light/Dark themes, 5 OKLCH palettes, default tuning & left-handed state, AI transcription/alignment engines, `yt-dlp` setup, and local cache storage.
+1. **Library** — Search songs instantly with full-text search, custom filter/sort dropdowns, import `.cho`/`.chopro`/`.crd`/`.txt` (ChordPro), `.kordora.json`, local audio files, or YouTube URLs with live import progress and delete confirmation.
+2. **Song Studio** — Play along with album-cover header, synchronized chord diagrams, word-sync karaoke sweep, optional Japanese romanization, Live Chord HUD, **Capo & Transpose** (with sounding-key readout), **Easy Chords**, **Auto-Follow**, **Focus Mode**, and a **3-tab Inspector** (**Play** · **AI & Sync** · **Edit**) with editable ms lyric offset and **Demucs** vocal toggle.
+3. **Chord & Fret Lab** — Unified tabbed workspace for **Chord & Voicings** (with save confirmation), **Scale Fretboard** (7 scales/modes + legend), **Reverse Chord Finder** (click matches to inspect voicings), and **Real-Time Pitch Tuner**.
+4. **Collections** — Filter by tuning, sort saved chords, audition strums, and remove voicings safely with confirmation.
+5. **Practice** — Track **Sessions**, **Total Time**, **Active Days**, and **Current Streak**, time live sessions, log validated entries, and review a 26-week activity heatmap.
+6. **Settings** — 4 focused horizontal tabs (**General** · **AI & Audio** · **Storage** · **About**) with search, clickable readiness cards, downloadable `yt-dlp`, **FFmpeg/ffprobe**, AI models, and **IPADIC + UniDic** romanization dictionary, plus a separated **Danger Zone**.
 
 ---
 
@@ -86,7 +86,7 @@ Most guitarists bounce between clutter-filled chord websites (pop-up ads, wrong 
 - **Optional Local AI & Media Bridge (`src-tauri/python/`):**
   - Chord recognition (`analyze_audio.py`): `puar-playground/btc-chord`, `crema_chords.onnx`, and `ffmpeg` + `numpy` Chroma DSP fallback
   - Stem separation (`separate_karaoke.py`): `demucs` (`htdemucs`)
-  - Lyrics lookup & alignment (`align_lyrics.py`, `src-tauri/src/lyrics.rs`): LRCLIB + `stable-whisper` (`stable-ts`) & `silero-vad`
+  - Lyrics lookup, romanization & alignment (`align_lyrics.py`, `src-tauri/src/lyrics.rs`, `src-tauri/src/romanization.rs`): Unison, NetEase, and LRCLIB word-sync fetchers, `lindera` IPADIC + UniDic Japanese romanizer, and `stable-whisper` (`stable-ts`) word-level alignment
   - Model cache downloader (`manage_models.py`) + `yt-dlp` & `ffmpeg` media pipeline
 
 ### Project Structure
@@ -113,7 +113,7 @@ Kordora/
 
 ### Prerequisites & Commands
 
-- **Prerequisites:** Node.js + npm, Rust toolchain (`rustup` / `cargo`), and Tauri v2 OS build dependencies (WebView2 & MSVC Build Tools on Windows). Optional for AI & YouTube import: `ffmpeg`, Python `.venv` (`numpy`, `transformers`, `torch`, `demucs`, `stable-ts`), and `yt-dlp` (installable from **Settings**).
+- **Prerequisites:** Node.js + npm, Rust toolchain (`rustup` / `cargo`), and Tauri v2 OS build dependencies (WebView2 & MSVC Build Tools on Windows). Optional for AI & YouTube import: `ffmpeg`/`ffprobe`, Python `.venv` (`numpy`, `transformers`, `torch`, `demucs`, `stable-ts`), `yt-dlp`, and the offline Japanese romanization dictionary (all downloadable from **Settings**).
 
 ```bash
 # Install frontend dependencies

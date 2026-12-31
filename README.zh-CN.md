@@ -43,12 +43,12 @@
   你的曲库、ChordPro 谱面、自定义和弦指法、本地音频、消音伴奏与练习日志全部保存在本地 SQLite 数据库（`kordora.db`）中，配置完成后可离线流畅使用。
 - **真正跟随音乐节奏的免手动练琴体验**
   告别静态纯文本谱面——**Song Studio** 提供实时和弦 HUD（*当前 / 下一个 / 即将到来*）、紧贴歌词上方的节拍同步和弦图、**Auto-Follow** 自动滚屏、倍速调节、**A–B 循环段落**、**BPM 节拍器**以及零干扰的 **Focus Mode（专注模式）**。
-- **内置本地 AI 扒谱与伴奏分离管线**
-  拖入本地音频或粘贴 YouTube 链接即可在本地运行和弦识别（**BTC Transformer**、**CREMA ONNX** 或快速 **Chroma DSP**），使用 **Demucs** 一键消人声生成吉他伴奏，通过 **LRCLIB** 获取歌词或用 **Whisper + Silero VAD** 将纯文本歌词自动对齐到音频时间轴——同时支持在时间轴检查器中逐拍微调。
+- **内置本地 AI 扒谱、逐词歌词与伴奏分离管线**
+  拖入本地音频或粘贴 YouTube 链接即可在本地运行和弦识别（**BTC Transformer**、**CREMA ONNX** 或快速 **Chroma DSP**），使用 **Demucs** 一键消人声生成吉他伴奏，通过 **Unison**、**NetEase** 与 **LRCLIB** 获取**逐词同步歌词**（支持卡拉 OK 进度扫掠与可选 **IPADIC + UniDic** 离线日语罗马音），或用 **Whisper**（`stable-whisper`）生成逐词时间戳——同时支持在时间轴检查器中逐拍微调与精确毫秒歌词偏移。
 - **为真实指板设计的吉他乐理引擎（而非静态图片）**
   所有和弦图均按琴颈实时计算，覆盖 **58 种和弦性质**与 **6 种预设调弦**（*Standard*、*Drop D*、*Half-Step Down*、*DADGAD*、*Open G*、*Open D*）及自定义调弦。切换 **Capo（变调夹）**、**移调**、**Easy Chords（新手简化和弦）** 或 **左手模式（Left-Handed Mode）** 时，全谱指法都会即时准确重算。
 - **护眼沉静的 OKLCH 工作室界面**
-  在适合日间阅读谱面的浅色主题 *Warm Studio Paper* 与适合夜间/舞台练琴的深色主题 *Midnight Amp* 之间一键切换，并提供 **5 套精选 OKLCH 配色板**（*Cobalt*、*Sunburst*、*Emerald*、*Violet*、*Crimson*）。
+  在适合日间阅读谱面的浅色主题 *Warm Studio Paper* 与适合夜间/舞台练琴的深色主题 *Midnight Amp* 之间一键切换，并提供 **5 套精选 OKLCH 配色板**（*Cobalt*、*Sunburst*、*Emerald*、*Violet*、*Crimson*）以及可选的 **From the Cover** 封面取色强调。
 - **原生桌面端轻量体验**
   基于 **Tauri v2 + Rust** 与系统内置 WebView 构建，无需打包独立浏览器内核，启动响应迅速、资源占用更低。
 
@@ -68,12 +68,12 @@
 
 ## 6 大核心工作区
 
-1. **Library（曲库）** — 全文秒搜曲目，支持导入 `.cho` / `.chopro` / `.crd` / `.txt`（ChordPro）、`.kordora.json`、本地音频及 YouTube 链接。
-2. **Song Studio（歌曲工作室）** — 结合同步和弦指法图、实时 HUD、**Capo 与移调**（显示实际发声调性）、**Easy Chords**、**Auto-Follow**、**Focus Mode**、**Demucs** 人声开关、ChordPro 交互编辑与时间轴编辑进行高效练琴。
-3. **Chord & Fret Lab（和弦与指板实验室）** — 浏览全指板多种把位指法、切换 **7 种音阶/调式视图**、使用 **和弦反查器**（点击指板反推和弦名称）、Web Audio 试听扫弦/分解，并使用 **实时调音器** 快速校准琴弦。
-4. **Collections（和弦收藏）** — 收藏常用和弦或保存自定义指法到个人和弦库。
-5. **Practice（练习记录）** — 使用内置计时器专注计时、记录练琴笔记，并通过 OKLCH 热力图直观查看每日练琴坚持度。
-6. **Settings（设置）** — 自定义浅色/深色模式、5 套 OKLCH 配色方案、默认调弦与左手模式、AI 识别/对齐引擎、`yt-dlp` 安装以及本地模型/媒体缓存清理。
+1. **Library（曲库）** — 全文秒搜曲目、自定义筛选/排序下拉菜单，支持导入 `.cho` / `.chopro` / `.crd` / `.txt`（ChordPro）、`.kordora.json`、本地音频及 YouTube 链接，并提供清晰导入进度与删除确认弹窗。
+2. **Song Studio（歌曲工作室）** — 含专辑封面标题栏、同步和弦图、逐词卡拉 OK 扫掠、可选日语罗马音、实时 HUD、**Capo 与移调**（显示实际发声调性）、**Easy Chords**、**Auto-Follow**、**Focus Mode** 与 **3 标签检查器**（**Play** · **AI & Sync** · **Edit**），支持精确毫秒歌词偏移与 **Demucs** 人声开关。
+3. **Chord & Fret Lab（和弦与指板实验室）** — 统一分段导航，涵盖 **Chord & Voicings**（带收藏反馈）、**Scale Fretboard**（7 种音阶/调式与图例）、**Reverse Chord Finder**（点击结果直达全部指法）与 **实时调音器**。
+4. **Collections（和弦收藏）** — 支持按调弦筛选、排序、试听扫弦与删除确认弹窗。
+5. **Practice（练习记录）** — 统计练习次数、总时长、活跃天数与**连续天数（Current Streak）**，内置计时器、表单校验与可横向滚动的 26 周热力图。
+6. **Settings（设置）** — 精简为 4 个横向标签（**General** · **AI & Audio** · **Storage** · **About**），配备搜索框、可点击状态卡片、独立 **Danger Zone**，支持下载 `yt-dlp`、**FFmpeg/ffprobe**、AI 模型与 **IPADIC + UniDic** 罗马音词典。
 
 ---
 
@@ -86,7 +86,7 @@
 - **可选本地 AI 与媒体桥接层（`src-tauri/python/`）：**
   - 和弦识别（`analyze_audio.py`）：`puar-playground/btc-chord`、`crema_chords.onnx` 与 `ffmpeg` + `numpy` Chroma DSP 回退方案
   - 音轨分离（`separate_karaoke.py`）：`demucs`（`htdemucs`）
-  - 歌词检索与对齐（`align_lyrics.py`、`src-tauri/src/lyrics.rs`）：LRCLIB + `stable-whisper`（`stable-ts`）与 `silero-vad`
+  - 歌词检索、罗马音与对齐（`align_lyrics.py`、`src-tauri/src/lyrics.rs`、`src-tauri/src/romanization.rs`）：Unison、NetEase 与 LRCLIB 逐词歌词源、`lindera` IPADIC + UniDic 离线日语罗马音，以及 `stable-whisper`（`stable-ts`）逐词对齐
   - 模型下载管理（`manage_models.py`）+ `yt-dlp` 与 `ffmpeg` 媒体管线
 
 ### 目录结构
@@ -113,7 +113,7 @@ Kordora/
 
 ### 环境要求与开发命令
 
-- **基础要求：** Node.js + npm、Rust 工具链（`rustup` / `cargo`）与 Tauri v2 系统构建依赖（Windows 下需 WebView2 与 MSVC Build Tools）。可选（用于 AI 分析与 YouTube 导入）：`ffmpeg`、Python 虚拟环境 `.venv`（`numpy`、`transformers`、`torch`、`demucs`、`stable-ts`）以及可在 **Settings** 中直接下载的 `yt-dlp`。
+- **基础要求：** Node.js + npm、Rust 工具链（`rustup` / `cargo`）与 Tauri v2 系统构建依赖（Windows 下需 WebView2 与 MSVC Build Tools）。可选（用于 AI 分析与 YouTube 导入）：`ffmpeg`/`ffprobe`、Python 虚拟环境 `.venv`（`numpy`、`transformers`、`torch`、`demucs`、`stable-ts`）、`yt-dlp` 与离线日语罗马音词典（均可直接在 **Settings** 中下载）。
 
 ```bash
 # 安装前端依赖

@@ -43,12 +43,12 @@ Selama ini banyak gitaris harus berpindah-pindah antara situs chord penuh iklan 
   Seluruh koleksi lagu, *sheet* ChordPro, *voicing* kustom, file audio, trek karaoke, dan riwayat latihan tersimpan di database SQLite lokal (`kordora.db`). Setelah lagu tersimpan, semuanya bisa dibuka kapan saja tanpa internet.
 - **Latihan *Hands-Free* yang Mengikuti Tempo Lagu**
   Bukan sekadar teks chord statis—**Song Studio** menghadirkan **Live Chord HUD** (*Now / Next / Up Next*), diagram SVG chord yang sinkron langsung di atas lirik, **Auto-Follow** otomatis, pengatur kecepatan audio, **Loop A–B** untuk mengulang bagian sulit, **Metronom BPM**, dan **Focus Mode** tanpa distraksi.
-- **Transkripsi Chord AI & Pembuat *Backing Track* Lokal**
-  Masukkan file audio lokal atau tautan YouTube untuk mendeteksi chord otomatis (**BTC Transformer**, **CREMA ONNX**, atau mode cepat **Chroma DSP**), memisahkan vokal agar jadi *backing track* gitar (**Demucs**), mencari lirik (**LRCLIB**), atau menyelaraskan lirik polos ke audio (**Whisper + Silero VAD**)—lengkap dengan editor timeline untuk koreksi manual per segmen.
+- **Transkripsi Chord AI, Lirik *Word-Sync* & Pembuat *Backing Track* Lokal**
+  Masukkan file audio lokal atau tautan YouTube untuk mendeteksi chord otomatis (**BTC Transformer**, **CREMA ONNX**, atau mode cepat **Chroma DSP**), memisahkan vokal agar jadi *backing track* gitar (**Demucs**), mengambil lirik ***word-synced*** (**Unison**, **NetEase**, **LRCLIB**) dengan karaoke sweep dan **romanisasi** Jepang offline (kamus opsional **IPADIC + UniDic**), atau menyelaraskan lirik polos per kata dengan **Whisper** (`stable-whisper`)—lengkap dengan editor timeline dan *offset* ms lirik yang bisa diketik presisi.
 - **Mesin Teori Gitar Sungguhan (Bukan Gambar Chord Statis)**
   Setiap diagram dihitung dinamis untuk **58 kualitas chord** dan **6 preset tuning** (*Standard*, *Drop D*, *Half-Step Down*, *DADGAD*, *Open G*, *Open D*) + *custom tuning*. Ubah **Capo**, **Transpose**, **Easy Chords** (penyederhanaan untuk pemula), atau aktifkan **Left-Handed Mode**, dan seluruh diagram langsung menyesuaikan secara akurat.
 - **Desain Studio Nyaman di Mata (Standar OKLCH)**
-  Tersedia mode terang *Warm Studio Paper* (nyaman dibaca lama) dan mode gelap *Midnight Amp* (ideal untuk latihan malam/panggung), lengkap dengan **5 palet aksen OKLCH** (*Cobalt*, *Sunburst*, *Emerald*, *Violet*, *Crimson*).
+  Tersedia mode terang *Warm Studio Paper* (nyaman dibaca lama) dan mode gelap *Midnight Amp* (ideal untuk latihan malam/panggung), lengkap dengan **5 palet aksen OKLCH** (*Cobalt*, *Sunburst*, *Emerald*, *Violet*, *Crimson*) serta opsi aksen dinamis **From the Cover**.
 - **Aplikasi Desktop Native yang Ringan**
   Dibangun di atas **Tauri v2 + Rust** memakai WebView bawaan OS tanpa membundel mesin browser terpisah, sehingga ringan dan responsif.
 
@@ -68,12 +68,12 @@ Selama ini banyak gitaris harus berpindah-pindah antara situs chord penuh iklan 
 
 ## 6 Ruang Kerja di Kordora
 
-1. **Library** — Cari lagu instan dengan *full-text search*, impor `.cho`/`.chopro`/`.crd`/`.txt` (ChordPro), `.kordora.json`, file audio lokal, atau URL YouTube.
-2. **Song Studio** — Latihan lagu dengan diagram chord tersinkronisasi, Live Chord HUD, **Capo & Transpose** (*sounding key*), **Easy Chords**, **Auto-Follow**, **Focus Mode**, tombol vokal karaoke **Demucs**, editor ChordPro, serta editor segmen timeline.
-3. **Chord & Fret Lab** — Jelajahi variasi bentuk chord di sepanjang *neck*, peta **7 tangga nada/mode**, **Reverse Chord Finder** (klik fret untuk menebak nama chord), pratinjau audio petikan/genjrengan, dan **Real-Time Pitch Tuner**.
-4. **Collections** — Simpan *voicing* favorit atau fingering kustom buatan sendiri ke dalam koleksi pribadi.
-5. **Practice** — Catat durasi sesi latihan dengan timer bawaan, tulis catatan progres, dan pantau konsistensi harian lewat *heatmap* aktivitas.
-6. **Settings** — Atur tema Terang/Gelap, 5 palet OKLCH, *tuning* bawaan & mode kidal, pilihan mesin AI chord/lirik, instalasi `yt-dlp`, serta pengelolaan cache penyimpanan lokal.
+1. **Library** — Cari lagu instan dengan *full-text search*, dropdown filter/sort kustom, impor `.cho`/`.chopro`/`.crd`/`.txt` (ChordPro), `.kordora.json`, file audio lokal, atau URL YouTube dengan progres impor jelas dan modal konfirmasi hapus.
+2. **Song Studio** — Header dengan cover album, diagram chord tersinkronisasi, *karaoke sweep* per kata, romanisasi Jepang opsional, Live Chord HUD, **Capo & Transpose** (*sounding key*), **Easy Chords**, **Auto-Follow**, **Focus Mode**, dan **Inspektor 3 tab** (**Play** · **AI & Sync** · **Edit**) dengan *offset* lirik ms presisi serta tombol vokal karaoke **Demucs**.
+3. **Chord & Fret Lab** — Workspace bertab seragam untuk **Chord & Voicings** (dengan umpan balik simpan), **Scale Fretboard** (7 tangga nada/mode + legenda), **Reverse Chord Finder** (klik hasil untuk membuka voicing), dan **Real-Time Pitch Tuner**.
+4. **Collections** — Filter berdasarkan *tuning*, urutkan chord tersimpan, pratinjau *strum*, dan hapus dengan modal konfirmasi.
+5. **Practice** — Pantau **Sessions**, **Total Time**, **Active Days**, dan **Current Streak**, jalankan timer sesi, catat progres dengan validasi, serta lihat *heatmap* 26 minggu.
+6. **Settings** — 4 tab horizontal ringkas (**General** · **AI & Audio** · **Storage** · **About**) dengan pencarian, kartu status yang bisa diklik, unduhan `yt-dlp`, **FFmpeg/ffprobe**, model AI, dan kamus romanisasi **IPADIC + UniDic**, serta **Danger Zone** terpisah.
 
 ---
 
@@ -86,7 +86,7 @@ Selama ini banyak gitaris harus berpindah-pindah antara situs chord penuh iklan 
 - **Bridge AI & Media Lokal Opsional (`src-tauri/python/`):**
   - Deteksi chord (`analyze_audio.py`): `puar-playground/btc-chord`, `crema_chords.onnx`, serta *fallback* cepat Chroma DSP (`ffmpeg` + `numpy`)
   - Pemisah vokal/instrumen (`separate_karaoke.py`): `demucs` (`htdemucs`)
-  - Pencarian & sinkronisasi lirik (`align_lyrics.py`, `src-tauri/src/lyrics.rs`): LRCLIB + `stable-whisper` (`stable-ts`) & `silero-vad`
+  - Pencarian, romanisasi & sinkronisasi lirik (`align_lyrics.py`, `src-tauri/src/lyrics.rs`, `src-tauri/src/romanization.rs`): provider Unison, NetEase, dan LRCLIB *word-sync*, romanizer Jepang `lindera` IPADIC + UniDic, serta penyelarasan per kata `stable-whisper` (`stable-ts`)
   - Pengelola unduhan model (`manage_models.py`) + pipeline media `yt-dlp` & `ffmpeg`
 
 ### Struktur Proyek
@@ -113,7 +113,7 @@ Kordora/
 
 ### Prasyarat & Perintah Pengembangan
 
-- **Prasyarat:** Node.js + npm, toolchain Rust (`rustup` / `cargo`), dan dependensi OS Tauri v2 (WebView2 & MSVC Build Tools di Windows). Opsional untuk analisis AI & impor YouTube: `ffmpeg`, Python `.venv` (`numpy`, `transformers`, `torch`, `demucs`, `stable-ts`), dan `yt-dlp` (bisa diunduh dari **Settings**).
+- **Prasyarat:** Node.js + npm, toolchain Rust (`rustup` / `cargo`), dan dependensi OS Tauri v2 (WebView2 & MSVC Build Tools di Windows). Opsional untuk analisis AI & impor YouTube: `ffmpeg`/`ffprobe`, Python `.venv` (`numpy`, `transformers`, `torch`, `demucs`, `stable-ts`), `yt-dlp`, serta kamus romanisasi Jepang offline (semuanya dapat diunduh dari **Settings**).
 
 ```bash
 # Pasang dependensi frontend

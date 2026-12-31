@@ -165,6 +165,8 @@ export interface LyricAlignmentResult {
   model: string;
   usedVocalStem: boolean;
   language: string;
+  syncType?: 'word' | 'line';
+  timedLines?: TimedLyricLine[];
 }
 
 export interface InstrumentalTrackResult {
