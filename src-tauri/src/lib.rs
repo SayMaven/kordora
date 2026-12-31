@@ -69,6 +69,7 @@ pub fn run() {
             commands::download_romanization_dict,
             commands::delete_romanization_dict,
             commands::romanize_lyric_lines,
+            commands::romanize_token_lines,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kordora application");

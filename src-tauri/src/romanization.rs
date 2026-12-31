@@ -552,6 +552,301 @@ pub fn romanize_lines(lines: &[String], model_cache_dir: &Path) -> Vec<String> {
         .collect()
 }
 
+pub fn romanize_token_lines(
+    lines: &[Vec<String>],
+    model_cache_dir: &Path,
+) -> Vec<Vec<String>> {
+    let unidic_file = unidic_path(model_cache_dir);
+    let unidic = if unidic_file.is_file() {
+        Some(load_dict(&unidic_file))
+    } else {
+        None
+    };
+
+    if let Some(results) = with_segmenter(model_cache_dir, |seg| {
+        lines
+            .iter()
+            .map(|tokens| romanize_tokens_with_segmenter(tokens, seg, unidic.as_ref()))
+            .collect::<Vec<_>>()
+    }) {
+        return results;
+    }
+
+    lines
+        .iter()
+        .map(|tokens| {
+            tokens
+                .iter()
+                .map(|tok| romanize_line_fallback(tok, unidic.as_ref()))
+                .collect()
+        })
+        .collect()
+}
+
+struct SpannedJaWord {
+    byte_start: usize,
+    byte_end: usize,
+    word: JaWord,
+}
+
+fn segment_japanese_run_spanned(
+    seg: &Segmenter,
+    run: &str,
+    run_offset: usize,
+    unidic: Option<&DictLookup>,
+) -> Vec<SpannedJaWord> {
+    let mut out = Vec::new();
+    let mut rest = run;
+    let mut rest_offset = run_offset;
+    loop {
+        let Ok(mut tokens) = seg.segment(Cow::Borrowed(rest)) else {
+            break;
+        };
+        let words: Vec<(usize, usize, JaWord)> = tokens
+            .iter_mut()
+            .map(|t| {
+                let surface = t.surface.to_string();
+                let byte_start = t.byte_start;
+                let byte_end = t.byte_end;
+                let details = t.details();
+                (byte_start, byte_end, JaWord::new(&surface, &details))
+            })
+            .collect();
+        let Some(i) = words.iter().position(|(_, _, w)| w.unread()) else {
+            out.extend(words.into_iter().map(|(s, e, word)| SpannedJaWord {
+                byte_start: rest_offset + s,
+                byte_end: rest_offset + e,
+                word,
+            }));
+            return out;
+        };
+        let (start, end) = (words[i].0, words[i].1);
+        let replacement = unidic.and_then(|u| {
+            [i.saturating_sub(1), i].into_iter().find_map(|from| {
+                let at = words[from].0;
+                unidic_word_match(&rest[at..], u)
+                    .filter(|w| at + w.surface.len() >= end || at == start)
+                    .map(|w| (from, at, w))
+            })
+        });
+        if let Some((from, at, found)) = replacement {
+            out.extend(
+                words
+                    .into_iter()
+                    .take(from)
+                    .map(|(s, e, word)| SpannedJaWord {
+                        byte_start: rest_offset + s,
+                        byte_end: rest_offset + e,
+                        word,
+                    }),
+            );
+            let found_len = found.surface.len();
+            out.push(SpannedJaWord {
+                byte_start: rest_offset + at,
+                byte_end: rest_offset + at + found_len,
+                word: found,
+            });
+            rest = &rest[at + found_len..];
+            rest_offset += at + found_len;
+            if rest.is_empty() {
+                return out;
+            }
+        } else {
+            out.extend(words.into_iter().map(|(s, e, word)| SpannedJaWord {
+                byte_start: rest_offset + s,
+                byte_end: rest_offset + e,
+                word,
+            }));
+            return out;
+        }
+    }
+    out
+}
+
+fn push_spanned_romaji(
+    out: &mut [String],
+    ranges: &[(usize, usize)],
+    byte_start: usize,
+    byte_end: usize,
+    romaji: &str,
+) {
+    let text = romaji.trim();
+    if text.is_empty() || byte_end <= byte_start {
+        return;
+    }
+    let overlapping: Vec<(usize, usize, usize)> = ranges
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &(ts, te))| {
+            let os = ts.max(byte_start);
+            let oe = te.min(byte_end);
+            if oe > os { Some((idx, os, oe)) } else { None }
+        })
+        .collect();
+    if overlapping.is_empty() {
+        return;
+    }
+    if overlapping.len() == 1 {
+        let idx = overlapping[0].0;
+        if !out[idx].is_empty() && !out[idx].ends_with(' ') {
+            out[idx].push(' ');
+        }
+        out[idx].push_str(text);
+        return;
+    }
+    // Split this single word's romaji cleanly across the tokens that cut through it
+    let total_bytes: usize = overlapping.iter().map(|(_, s, e)| e - s).sum();
+    let chars: Vec<char> = text.chars().collect();
+    let total_chars = chars.len();
+    let mut cursor = 0usize;
+    let mut acc_bytes = 0usize;
+    for (pos, &(idx, os, oe)) in overlapping.iter().enumerate() {
+        acc_bytes += oe - os;
+        let end = if pos + 1 == overlapping.len() {
+            total_chars
+        } else {
+            ((acc_bytes * total_chars) as f64 / total_bytes as f64)
+                .round() as usize
+        };
+        let end = end.clamp(cursor, total_chars);
+        let piece: String = chars[cursor..end].iter().collect();
+        if !piece.is_empty() {
+            if pos == 0 && !out[idx].is_empty() && !out[idx].ends_with(' ') {
+                out[idx].push(' ');
+            }
+            out[idx].push_str(&piece);
+        }
+        cursor = end;
+    }
+}
+
+fn romanize_tokens_with_segmenter(
+    tokens: &[String],
+    seg: &Segmenter,
+    unidic: Option<&DictLookup>,
+) -> Vec<String> {
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut full = String::new();
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        let start = full.len();
+        full.push_str(tok);
+        ranges.push((start, full.len()));
+    }
+    if !needs_romanization(&full) {
+        return vec![String::new(); tokens.len()];
+    }
+
+    let mut out = vec![String::new(); tokens.len()];
+    let chars: Vec<(usize, char)> = full.char_indices().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let (byte_pos, ch) = chars[i];
+        if is_hangul_syllable(ch) {
+            let start_i = i;
+            i += 1;
+            while i < chars.len() && is_hangul_syllable(chars[i].1) {
+                i += 1;
+            }
+            let end_byte = chars.get(i).map_or(full.len(), |&(b, _)| b);
+            let hangul_chars: Vec<char> = chars[start_i..i].iter().map(|&(_, c)| c).collect();
+            let rom = romanize_hangul(&hangul_chars);
+            push_spanned_romaji(&mut out, &ranges, byte_pos, end_byte, &rom);
+            continue;
+        }
+        if is_japanese_char(ch) {
+            i += 1;
+            while i < chars.len() && is_japanese_char(chars[i].1) {
+                i += 1;
+            }
+            let end_byte = chars.get(i).map_or(full.len(), |&(b, _)| b);
+            let run = &full[byte_pos..end_byte];
+            let spanned = segment_japanese_run_spanned(seg, run, byte_pos, unidic);
+            let mut w_idx = 0;
+            while w_idx < spanned.len() {
+                let sw = &spanned[w_idx];
+                let next_sw = spanned.get(w_idx + 1);
+                let counted = match (sw.word.surface.as_str(), next_sw.map(|n| &n.word)) {
+                    ("一", Some(n))
+                        if sw.word.is("名詞", "数")
+                            && n.surface == "人"
+                            && n.is("名詞", "接尾") =>
+                    {
+                        Some("ヒトリ")
+                    }
+                    ("二", Some(n))
+                        if sw.word.is("名詞", "数")
+                            && n.surface == "人"
+                            && n.is("名詞", "接尾") =>
+                    {
+                        Some("フタリ")
+                    }
+                    ("一", Some(n)) if sw.word.is("名詞", "数") && n.surface == "粒" => {
+                        Some("ヒトツブ")
+                    }
+                    ("二", Some(n)) if sw.word.is("名詞", "数") && n.surface == "粒" => {
+                        Some("フタツブ")
+                    }
+                    ("一", Some(n)) if sw.word.is("名詞", "数") && n.surface == "つ" => {
+                        Some("ヒトツ")
+                    }
+                    ("二", Some(n)) if sw.word.is("名詞", "数") && n.surface == "つ" => {
+                        Some("フタツ")
+                    }
+                    ("一", Some(n)) if sw.word.is("名詞", "数") && n.surface == "言" => {
+                        Some("ヒトコト")
+                    }
+                    ("二", Some(n)) if sw.word.is("名詞", "数") && n.surface == "言" => {
+                        Some("フタコト")
+                    }
+                    ("一", Some(n)) if sw.word.is("名詞", "数") && n.surface == "息" => {
+                        Some("ヒトイキ")
+                    }
+                    ("一", Some(n)) if sw.word.is("名詞", "数") && n.surface == "声" => {
+                        Some("ヒトコエ")
+                    }
+                    _ => None,
+                };
+                if let (Some(reading), Some(n)) = (counted, next_sw) {
+                    let rom = kana_to_romaji_str(reading);
+                    push_spanned_romaji(&mut out, &ranges, sw.byte_start, n.byte_end, &rom);
+                    w_idx += 2;
+                    continue;
+                }
+                let rom = match &sw.word.reading {
+                    Some(r)
+                        if sw.word.surface == "何"
+                            && r == "ナニ"
+                            && next_sw
+                                .and_then(|n| n.word.reading.as_deref())
+                                .is_some_and(|n| {
+                                    n.starts_with([
+                                        'タ', 'チ', 'ツ', 'テ', 'ト', 'ダ', 'デ', 'ド', 'ナ', 'ヌ',
+                                        'ネ', 'ノ',
+                                    ])
+                                }) =>
+                    {
+                        kana_to_romaji_str("ナン")
+                    }
+                    Some(r) => kana_to_romaji_str(r),
+                    None if sw.word.surface.chars().all(is_japanese_kana) => {
+                        kana_to_romaji_str(&to_katakana(&sw.word.surface))
+                    }
+                    None => sw.word.surface.clone(),
+                };
+                push_spanned_romaji(&mut out, &ranges, sw.byte_start, sw.byte_end, &rom);
+                w_idx += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+
+    out.into_iter().map(|s| s.trim().to_string()).collect()
+}
+
 impl JaWord {
     fn new(surface: &str, details: &[&str]) -> Self {
         let field = |i: usize| details.get(i).copied().filter(|f| !f.is_empty() && *f != "*");

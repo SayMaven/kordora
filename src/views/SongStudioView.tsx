@@ -461,6 +461,7 @@ export function SongStudioView({
   const [manualLrcText, setManualLrcText] = useState('');
   const [showRomanization, setShowRomanization] = useState(true);
   const [romanizing, setRomanizing] = useState(false);
+  const [exactTokenRoma, setExactTokenRoma] = useState<Map<string, string[]>>(() => new Map());
   const [localRomanization, setLocalRomanization] = useState<Record<string, string>>({});
   const autoRomanizedSongIdRef = useRef<string | null>(null);
   const viewedSongIdRef = useRef(songId);
@@ -880,6 +881,48 @@ export function SongStudioView({
     autoRomanizedSongIdRef.current = songId;
     void generateRomanizationRef.current({ quiet: true });
   }, [songId, showRomanization, needsOfflineRomanization, romanizing]);
+
+  useEffect(() => {
+    if (!showRomanization || !displayedSong) {
+      setExactTokenRoma(new Map());
+      return;
+    }
+    const keys: string[] = [];
+    const batch: string[][] = [];
+    displayedSong.sections.forEach((section, secIdx) => {
+      if (section.instrumental) return;
+      section.lines.forEach((line, lineIdx) => {
+        const text = lyricLineText(line.tokens);
+        if (!CJK_HANGUL_RE.test(text)) return;
+        keys.push(`${secIdx}:${lineIdx}`);
+        batch.push(line.tokens.map((t) => t.lyric));
+      });
+    });
+    if (batch.length === 0) {
+      setExactTokenRoma(new Map());
+      return;
+    }
+    let cancelled = false;
+    void kordoraApi
+      .romanizeTokenLines(batch)
+      .then((results) => {
+        if (cancelled) return;
+        const next = new Map<string, string[]>();
+        keys.forEach((key, idx) => {
+          const row = results[idx];
+          if (row && row.some((s) => s.length > 0)) {
+            next.set(key, row);
+          }
+        });
+        setExactTokenRoma(next);
+      })
+      .catch(() => {
+        if (!cancelled) setExactTokenRoma(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showRomanization, displayedSong]);
 
   const lyricWindowByKey = useMemo(() => {
     const map = new Map<string, SweepSpan>();
@@ -2597,8 +2640,11 @@ export function SongStudioView({
                     const tokenSpans =
                       isSweepLine && sweepWindow ? resolveTokenSweepSpans(line.tokens, sweepWindow) : null;
                     const tokenRomaList =
-                      showRomanization && romanization && !chordsOnly
-                        ? splitRomanizationAcrossTokens(romanization, line.tokens)
+                      showRomanization && !chordsOnly
+                        ? (exactTokenRoma.get(lineKey) ??
+                            (romanization
+                              ? splitRomanizationAcrossTokens(romanization, line.tokens)
+                              : null))
                         : null;
                     return (
                       <div

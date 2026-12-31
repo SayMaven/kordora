@@ -1095,3 +1095,12 @@ pub fn romanize_lyric_lines(app: AppHandle, lines: Vec<String>) -> KordoraResult
     let cache_dir = model_cache_dir_for(&app)?;
     Ok(crate::romanization::romanize_lines(&lines, &cache_dir))
 }
+
+#[tauri::command]
+pub fn romanize_token_lines(
+    app: AppHandle,
+    lines: Vec<Vec<String>>,
+) -> KordoraResult<Vec<Vec<String>>> {
+    let cache_dir = model_cache_dir_for(&app)?;
+    Ok(crate::romanization::romanize_token_lines(&lines, &cache_dir))
+}

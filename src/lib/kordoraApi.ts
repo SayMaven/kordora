@@ -603,6 +603,13 @@ export const kordoraApi = {
     return invoke<string[]>('romanize_lyric_lines', { lines });
   },
 
+  async romanizeTokenLines(lines: string[][]): Promise<string[][]> {
+    if (!isTauriRuntime()) {
+      return lines.map((tokens) => tokens.map(() => ''));
+    }
+    return invoke<string[][]>('romanize_token_lines', { lines });
+  },
+
   async listenRomanizationDownloadProgress(
     handler: (evt: RomanizationProgressEvent) => void,
   ): Promise<UnlistenFn> {
