@@ -5,15 +5,13 @@ import {
   ChevronDown,
   Cpu,
   Download,
-  ExternalLink,
   FolderOpen,
   HardDrive,
   Info,
-  Moon,
   RefreshCw,
   Sliders,
-  Sun,
   Trash2,
+  Wrench,
 } from 'lucide-react';
 import { TUNING_PRESETS } from '../domain/constants';
 import type { PaletteId } from '../App';
@@ -24,13 +22,16 @@ import {
   type RomanizationDictStatus,
   type StorageCacheInfo,
 } from '../lib/kordoraApi';
+import { GeneralSettingsTab } from './settings/GeneralSettingsTab';
+import { MediaToolsSettingsTab } from './settings/MediaToolsSettingsTab';
+import { AboutSettingsTab } from './settings/AboutSettingsTab';
 import styles from './SettingsView.module.css';
 
 export type ChordEngineOption = 'btc-transformer' | 'crema-onnx' | 'dsp-fallback';
 export type BtcVocaOption = 'large' | 'small';
 export type WhisperModelOption = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3' | 'turbo';
 export type AlignLanguageOption = 'auto' | 'id' | 'ja' | 'en';
-type SettingsTab = 'general' | 'models' | 'storage' | 'about';
+type SettingsTab = 'general' | 'models' | 'tools' | 'storage' | 'about';
 
 interface SettingsViewProps {
   theme: 'light' | 'dark';
@@ -544,7 +545,27 @@ export function SettingsView({
             onClick={() => setTab('models')}
           >
             <Cpu size={16} />
-            AI Engines &amp; Tools
+            AI Engines &amp; Models
+          </button>
+          <button
+            type="button"
+            className={`${styles.navItem} ${tab === 'tools' ? styles.navItemActive : ''}`}
+            onClick={() => setTab('tools')}
+          >
+            <Wrench size={16} />
+            <span style={{ flex: 1, textAlign: 'left' }}>Media &amp; Tools</span>
+            {mediaTools && (!mediaTools.ffmpeg || !(mediaTools.python && mediaTools.aiLibsReady)) && (
+              <span
+                aria-label="Missing required tools"
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 999,
+                  background: 'var(--c-warn)',
+                  flexShrink: 0,
+                }}
+              />
+            )}
           </button>
           <button
             type="button"
@@ -584,138 +605,25 @@ export function SettingsView({
           )}
 
           {tab === 'general' && (
-            <section className={styles.section}>
-              <div className={styles.sectionHeader}>
-                <div>
-                  <h2 className={styles.sectionTitle}>Appearance &amp; Guitar Defaults</h2>
-                  <p className={styles.sectionDesc}>
-                    Customize theme mode, curated OKLCH accent palette, handedness, and default tuning.
-                  </p>
-                </div>
-              </div>
-
-              <div className={styles.rowList}>
-                <div className={styles.settingRow}>
-                  <div className={styles.settingInfo}>
-                    <span className={styles.settingLabel}>Theme Mode</span>
-                    <span className={styles.settingHint}>
-                      Warm Studio Paper for bright rooms or Midnight Amp for low-light practice.
-                    </span>
-                  </div>
-                  <div className={styles.segmented} role="group" aria-label="Theme Mode">
-                    <button
-                      type="button"
-                      className={`${styles.segBtn} ${theme === 'light' ? styles.segBtnActive : ''}`}
-                      onClick={() => theme !== 'light' && onToggleTheme()}
-                    >
-                      <Sun size={14} />
-                      Light
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.segBtn} ${theme === 'dark' ? styles.segBtnActive : ''}`}
-                      onClick={() => theme !== 'dark' && onToggleTheme()}
-                    >
-                      <Moon size={14} />
-                      Dark
-                    </button>
-                  </div>
-                </div>
-
-                {onChangePalette && (
-                  <div className={styles.settingRowStack}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Studio Accent Palette</span>
-                      <span className={styles.settingHint}>
-                        Curated perceptual OKLCH accents calibrated for readable text and clear fretboard root markers.
-                      </span>
-                    </div>
-                    <div className={styles.paletteGrid} role="radiogroup" aria-label="Studio Accent Palette">
-                      {PALETTE_PRESETS.map((p) => {
-                        const active = paletteId === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            className={`${styles.paletteCard} ${active ? styles.paletteCardActive : ''}`}
-                            onClick={() => onChangePalette(p.id)}
-                          >
-                            <span className={styles.paletteDots} aria-hidden="true">
-                              <span
-                                className={styles.paletteDot}
-                                style={{ background: p.accentPreview }}
-                              />
-                              <span
-                                className={styles.paletteDot}
-                                style={{ background: p.rootPreview }}
-                              />
-                            </span>
-                            <span>{p.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {onToggleCoverAccent && (
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>From the Cover (Studio Accent)</span>
-                      <span className={styles.settingHint}>
-                        Extract a contrast-safe OKLCH accent color from each song&apos;s album cover inside Song Studio. Backgrounds and lyrics stay on your base theme.
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className={`${styles.btn} ${useCoverAccent ? styles.btnPrimary : ''}`}
-                      onClick={onToggleCoverAccent}
-                      aria-pressed={useCoverAccent}
-                    >
-                      {useCoverAccent ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                )}
-
-                <div className={styles.settingRow}>
-                  <div className={styles.settingInfo}>
-                    <span className={styles.settingLabel}>Left-Handed Diagrams</span>
-                    <span className={styles.settingHint}>
-                      Mirror chord diagrams and interactive fretboards for left-handed players.
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={leftHanded}
-                    className={`${styles.switch} ${leftHanded ? styles.switchOn : ''}`}
-                    onClick={onToggleLeftHanded}
-                    title="Toggle left-handed mode"
-                  >
-                    <span className={styles.switchThumb} />
-                  </button>
-                </div>
-
-                <div className={styles.settingRow}>
-                  <div className={styles.settingInfo}>
-                    <span className={styles.settingLabel}>Default Guitar Tuning</span>
-                    <span className={styles.settingHint}>
-                      Initial string tuning applied in Song Studio and Chord Lab.
-                    </span>
-                  </div>
-                  <div className={styles.controlBox}>
-                    <ThemedSelect
-                      id="default-tuning-select"
-                      value={tuningId}
-                      options={tuningOptions}
-                      onChange={onChangeTuning}
-                    />
-                  </div>
-                </div>
-              </div>
-            </section>
+            <GeneralSettingsTab
+              theme={theme}
+              onToggleTheme={onToggleTheme}
+              paletteId={paletteId}
+              palettes={PALETTE_PRESETS}
+              onChangePalette={onChangePalette}
+              useCoverAccent={useCoverAccent}
+              onToggleCoverAccent={onToggleCoverAccent}
+              leftHanded={leftHanded}
+              onToggleLeftHanded={onToggleLeftHanded}
+              tuningControl={
+                <ThemedSelect
+                  id="default-tuning-select"
+                  value={tuningId}
+                  options={tuningOptions}
+                  onChange={onChangeTuning}
+                />
+              }
+            />
           )}
 
           {tab === 'models' && (
@@ -1133,202 +1041,26 @@ export function SettingsView({
                       </div>
                     )}
 
-                    <div className={styles.settingRow}>
-                      <div className={styles.settingInfo}>
-                        <span className={styles.settingLabel}>
-                          Romanization Dictionary (IPADIC + UniDic)
-                          {romaDict?.installed ? (
-                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                              <CheckCircle2 size={11} />
-                              Installed · {(romaDict.sizeBytes / (1024 * 1024)).toFixed(1)} MB
-                            </span>
-                          ) : (
-                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Optional
-                            </span>
-                          )}
-                        </span>
-                        <span className={styles.settingHint}>
-                          Full Japanese morphological analyzer (IPADIC, ~10.5 MB zip) plus UniDic rare-kanji supplement (~0.6 MB). Japanese Kana &amp; Korean Hangul work offline without any download.
-                        </span>
-                        {busyKey === 'dl:unidic' && downloadProgress && (
-                          <>
-                            <span className={styles.settingHint}>
-                              {downloadProgress.message} · {downloadProgress.percent}%
-                            </span>
-                            <div className={styles.progressBar} aria-hidden="true">
-                              <div
-                                className={styles.progressFill}
-                                style={{
-                                  width: `${Math.min(100, Math.max(4, downloadProgress.percent))}%`,
-                                }}
-                              />
-                            </div>
-                          </>
-                        )}
-                      </div>
-                      <div className={styles.btnRow}>
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${romaDict?.installed ? styles.btnSm : styles.btnPrimary}`}
-                          disabled={busyKey !== null}
-                          onClick={() => void handleDownloadRomanizationDict()}
-                        >
-                          <Download size={14} />
-                          {busyKey === 'dl:unidic' ? 'Downloading...' : 'Download Dictionary'}
-                        </button>
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${styles.btnSm}`}
-                          disabled={busyKey !== null || !romaDict?.installed}
-                          onClick={() => void handleDeleteRomanizationDict()}
-                        >
-                          <Trash2 size={13} />
-                          Delete
-                        </button>
-                      </div>
                     </div>
-
-                    {/* 5. yt-dlp & ffmpeg Media Tools */}
-                    <div className={styles.settingRow}>
-                      <div className={styles.settingInfo}>
-                        <span className={styles.settingLabel}>
-                          yt-dlp (YouTube Audio Downloader)
-                          {mediaTools?.ytDlp ? (
-                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                              <CheckCircle2 size={11} />
-                              Installed · {mediaTools.ytDlpVersion}
-                              {mediaTools.ytDlpSource === 'app' ? ' (App Bin)' : ' (PATH)'}
-                            </span>
-                          ) : (
-                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Not Downloaded · ~15 MB
-                            </span>
-                          )}
-                        </span>
-                        <span className={styles.settingHint}>
-                          Downloads YouTube audio streams directly into Kordora&apos;s bin folder to keep the installer small.
-                        </span>
-                      </div>
-                      <div className={styles.btnRow}>
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${mediaTools?.ytDlp ? styles.btnSm : styles.btnPrimary}`}
-                          disabled={busyKey !== null}
-                          onClick={() => void handleDownloadYtDlp()}
-                        >
-                          <Download size={14} />
-                          {busyKey === 'dl:yt-dlp'
-                            ? 'Downloading...'
-                            : mediaTools?.ytDlp
-                              ? 'Update yt-dlp'
-                              : 'Download yt-dlp'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className={styles.settingRow}>
-                      <div className={styles.settingInfo}>
-                        <span className={styles.settingLabel}>
-                          FFmpeg (Audio Decoder &amp; Cover Art)
-                          {mediaTools?.ffmpeg ? (
-                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                              <CheckCircle2 size={11} />
-                              Installed
-                              {mediaTools.ffmpegSource === 'app' ? ' (App Bin)' : ' (PATH)'}
-                              {mediaTools.ffprobe ? ' · ffprobe ready' : ' · ffprobe missing'}
-                            </span>
-                          ) : (
-                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Not Found
-                              {mediaTools?.ffprobe === false ? ' · ffprobe missing' : ''}
-                            </span>
-                          )}
-                        </span>
-                        <span className={styles.settingHint}>
-                          Required for MP3/FLAC/M4A/Opus decoding and cover extraction. Download FFmpeg and ffprobe into the app bin, or place them on PATH.
-                        </span>
-                      </div>
-                      <div className={styles.btnRow}>
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${mediaTools?.ffmpeg ? styles.btnSm : styles.btnPrimary}`}
-                          disabled={busyKey !== null}
-                          onClick={() => void handleDownloadFfmpeg()}
-                        >
-                          <Download size={14} />
-                          {busyKey === 'dl:ffmpeg'
-                            ? 'Downloading...'
-                            : mediaTools?.ffmpeg
-                              ? 'Reinstall FFmpeg'
-                              : 'Download FFmpeg'}
-                        </button>
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${styles.btnSm}`}
-                          onClick={() => void kordoraApi.openFolderPath(`${cacheInfo.appDataDir}/bin`)}
-                        >
-                          <FolderOpen size={13} />
-                          Open bin Folder
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 6. Python & AI Runtime via uv */}
-                    <div className={styles.settingRow}>
-                      <div className={styles.settingInfo}>
-                        <span className={styles.settingLabel}>
-                          Python &amp; AI Libraries (via uv)
-                          {mediaTools?.python && mediaTools?.aiLibsReady ? (
-                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                              <CheckCircle2 size={11} />
-                              {mediaTools.pythonVersion || 'Python'} · Ready
-                              {mediaTools.pythonSource === 'app-venv'
-                                ? ' (App Venv)'
-                                : mediaTools.pythonSource === 'dev-venv'
-                                  ? ' (Dev Venv)'
-                                  : ' (System)'}
-                            </span>
-                          ) : mediaTools?.python ? (
-                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              {mediaTools.pythonVersion || 'Python'} · AI Libs Missing
-                            </span>
-                          ) : (
-                            <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                              Not Installed
-                            </span>
-                          )}
-                        </span>
-                        <span className={styles.settingHint}>
-                          Downloads uv (~15 MB) if needed, provisions an isolated Python 3.11 runtime, and installs numpy, torch, transformers, demucs, stable-ts, onnxruntime &amp; librosa.
-                        </span>
-                      </div>
-                      <div className={styles.btnRow}>
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${
-                            mediaTools?.python && mediaTools?.aiLibsReady
-                              ? styles.btnSm
-                              : styles.btnPrimary
-                          }`}
-                          disabled={busyKey !== null}
-                          onClick={() => void handleSetupAiRuntime()}
-                        >
-                          <Download size={14} />
-                          {busyKey === 'dl:ai-runtime'
-                            ? 'Setting up...'
-                            : mediaTools?.python && mediaTools?.aiLibsReady
-                              ? 'Re-install / Update AI Libs'
-                              : mediaTools?.uv
-                                ? 'Setup Python & AI Libs'
-                                : 'Download uv & Setup AI'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
                 )}
               </section>
             </>
+          )}
+
+          {tab === 'tools' && (
+            <MediaToolsSettingsTab
+              cacheInfo={cacheInfo}
+              mediaTools={mediaTools}
+              romaDict={romaDict}
+              busyKey={busyKey}
+              downloadProgress={downloadProgress}
+              onDownloadRomanizationDict={() => void handleDownloadRomanizationDict()}
+              onDeleteRomanizationDict={() => void handleDeleteRomanizationDict()}
+              onDownloadYtDlp={() => void handleDownloadYtDlp()}
+              onDownloadFfmpeg={() => void handleDownloadFfmpeg()}
+              onSetupAiRuntime={() => void handleSetupAiRuntime()}
+              onOpenFolder={(p) => void kordoraApi.openFolderPath(p)}
+            />
           )}
 
           {tab === 'storage' && (
@@ -1606,149 +1338,7 @@ export function SettingsView({
             </section>
           )}
 
-          {tab === 'about' && (
-            <>
-              <section className={styles.section}>
-                <div className={styles.sectionHeader}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                    <img
-                      src="/kordora.svg"
-                      alt="Kordora"
-                      width={44}
-                      height={44}
-                      style={{ flexShrink: 0, display: 'block' }}
-                    />
-                    <div>
-                      <h2 className={styles.sectionTitle}>
-                        {appInfo?.name ?? 'Kordora'}{' '}
-                        <span className={`${styles.badge} ${styles.badgeAccent}`} style={{ marginLeft: 6 }}>
-                          v{appInfo?.version ?? '0.2.0'}
-                        </span>
-                      </h2>
-                      <p className={styles.sectionSub}>
-                        Local-First Desktop Guitar Studio, Chord Lab &amp; AI Transcription
-                      </p>
-                    </div>
-                  </div>
-                  <div className={styles.btnRow}>
-                    <button
-                      type="button"
-                      className={styles.btn}
-                      onClick={() =>
-                        void kordoraApi.openExternalUrl('https://github.com/SayMaven/kordora')
-                      }
-                    >
-                      <ExternalLink size={13} />
-                      GitHub Repository
-                    </button>
-                  </div>
-                </div>
-
-                <div className={styles.rowList}>
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Developer &amp; Maintainer</span>
-                      <span className={styles.settingHint}>
-                        Built and maintained by SayMaven &amp; Kordora contributors.
-                      </span>
-                    </div>
-                    <span className={`${styles.badge} ${styles.badgeNeutral}`}>SayMaven</span>
-                  </div>
-
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>License</span>
-                      <span className={styles.settingHint}>
-                        Open-source copyleft software licensed under GNU General Public License v3.0 (GPL-3.0-only).
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className={`${styles.btn} ${styles.btnSm}`}
-                      onClick={() =>
-                        void kordoraApi.openExternalUrl(
-                          'https://github.com/SayMaven/kordora/blob/main/LICENSE',
-                        )
-                      }
-                    >
-                      <ExternalLink size={12} />
-                      GPL-3.0
-                    </button>
-                  </div>
-
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Storage &amp; Database</span>
-                      <span className={styles.settingHint}>
-                        {appInfo?.dbPath ?? 'Local SQLite (WAL + FTS5)'}
-                      </span>
-                    </div>
-                    <span className={`${styles.badge} ${styles.badgeSuccess}`}>
-                      {appInfo?.storageMode ?? 'local-only'}
-                    </span>
-                  </div>
-                </div>
-              </section>
-
-              <section className={styles.section}>
-                <div className={styles.sectionHeader}>
-                  <div>
-                    <h2 className={styles.sectionTitle}>Engines, Frameworks &amp; AI Models</h2>
-                    <p className={styles.sectionSub}>
-                      Core technologies and local inference models powering Kordora.
-                    </p>
-                  </div>
-                </div>
-
-                <div className={styles.rowList}>
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Desktop Shell &amp; Backend</span>
-                      <span className={styles.settingHint}>
-                        Tauri v2 · Rust (2024 Edition) · SQLite (rusqlite, WAL + FTS5) · React 19 · TypeScript · OKLCH Design System
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Music Theory &amp; Audio Engine</span>
-                      <span className={styles.settingHint}>
-                        Dynamic fretboard voicing solver (58 chord qualities, 6 tunings + custom, 7 scales), ChordPro &amp; LRC parsers, Web Audio guitar synth &amp; real-time pitch tuner.
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Chord Recognition Models</span>
-                      <span className={styles.settingHint}>
-                        puar-playground/btc-chord (Bi-Directional Transformer) · crema_chords.onnx (CREMA ONNX) · ffmpeg + numpy Chroma DSP fallback.
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Stem Separation &amp; Lyrics Alignment</span>
-                      <span className={styles.settingHint}>
-                        Meta Demucs (htdemucs) for vocal/instrumental isolation · LRCLIB API + stable-whisper (stable-ts) &amp; silero-vad for lyric timestamp sync.
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className={styles.settingRow}>
-                    <div className={styles.settingInfo}>
-                      <span className={styles.settingLabel}>Media &amp; Runtime Tooling</span>
-                      <span className={styles.settingHint}>
-                        yt-dlp (YouTube audio extraction) · FFmpeg (audio decoding &amp; artwork) · Astral uv (isolated Python 3.11 AI runtime).
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </section>
-            </>
-          )}
+          {tab === 'about' && <AboutSettingsTab appInfo={appInfo} />}
         </div>
       </div>
     </div>
