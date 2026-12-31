@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -85,6 +85,158 @@ const CJK_HANGUL_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
 function lyricLineText(tokens: readonly { lyric: string }[]): string {
   return tokens.map((token) => token.lyric).join('').trim();
 }
+
+function finiteNum(value: number | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+interface SweepSpan {
+  start: number;
+  end: number;
+}
+
+interface RomanizeTarget {
+  secIdx: number;
+  lineIdx: number;
+  text: string;
+}
+
+function lineNeedsRomanization(
+  text: string,
+  existing: string | null | undefined,
+  known: ReadonlyMap<string, string>,
+): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || !CJK_HANGUL_RE.test(trimmed)) return false;
+  if (existing?.trim()) return false;
+  return !known.has(trimmed);
+}
+
+function collectRomanizeTargets(
+  sections: readonly {
+    instrumental?: boolean;
+    lines: readonly { tokens: readonly { lyric: string }[]; romanization?: string | null }[];
+  }[],
+  known: ReadonlyMap<string, string>,
+): RomanizeTarget[] {
+  const targets: RomanizeTarget[] = [];
+  sections.forEach((section, secIdx) => {
+    if (section.instrumental) return;
+    section.lines.forEach((line, lineIdx) => {
+      const text = lyricLineText(line.tokens);
+      if (!lineNeedsRomanization(text, line.romanization, known)) return;
+      targets.push({ secIdx, lineIdx, text });
+    });
+  });
+  return targets;
+}
+
+function mergeRomanizationByText<
+  T extends {
+    instrumental?: boolean;
+    lines: { tokens: { lyric: string }[]; romanization?: string }[];
+  },
+>(sections: T[], overlay: Readonly<Record<string, string>>): T[] {
+  return sections.map((section) => {
+    if (section.instrumental) return section;
+    let changed = false;
+    const lines = section.lines.map((line) => {
+      const text = lyricLineText(line.tokens);
+      const value = overlay[text];
+      if (!value || line.romanization?.trim()) return line;
+      changed = true;
+      return { ...line, romanization: value };
+    });
+    return changed ? { ...section, lines } : section;
+  });
+}
+
+function estimateLyricDurSec(text: string): number {
+  const chars = Array.from(text.replace(/\s+/g, '')).length;
+  return Math.min(10.5, Math.max(1.6, Math.max(1, chars) * 0.22));
+}
+
+function resolveLineWindow(
+  line: { start?: number; tokens: readonly { lyric: string; start?: number; end?: number }[] },
+  nextStart?: number,
+): SweepSpan | null {
+  const tokenStarts = line.tokens.map((token) => token.start).filter(finiteNum);
+  const tokenEnds = line.tokens.map((token) => token.end).filter(finiteNum);
+  const start = finiteNum(line.start)
+    ? line.start
+    : tokenStarts.length > 0
+      ? Math.min(...tokenStarts)
+      : undefined;
+  if (start === undefined) return null;
+
+  const text = line.tokens.map((token) => token.lyric).join('');
+  const vocalEnd = start + estimateLyricDurSec(text);
+  const nextCap = nextStart !== undefined && nextStart > start + 0.08 ? nextStart : undefined;
+  const explicitEnd = tokenEnds.length > 0 ? Math.max(...tokenEnds) : undefined;
+  let end: number;
+  if (explicitEnd !== undefined && explicitEnd > start + 0.02) {
+    end = explicitEnd;
+  } else if (nextCap !== undefined && nextCap - start <= 12) {
+    end = nextCap;
+  } else {
+    end = vocalEnd;
+  }
+  if (nextCap !== undefined && nextCap < end) end = nextCap;
+  return { start, end: Math.max(start + 0.05, end) };
+}
+
+function resolveTokenSweepSpans(
+  tokens: readonly { lyric: string; start?: number; end?: number }[],
+  window: SweepSpan,
+): SweepSpan[] {
+  const weights = tokens.map((token) => token.lyric.replace(/\s+/g, '').length);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const span = Math.max(0.05, window.end - window.start);
+  const count = Math.max(1, tokens.length);
+  let consumed = 0;
+  const interpolated = tokens.map((_, index) => {
+    const weight = total > 0 ? weights[index] : 1;
+    const start =
+      window.start + span * (total > 0 ? consumed / total : index / count);
+    consumed += weight;
+    const end =
+      index === tokens.length - 1
+        ? window.end
+        : window.start + span * (total > 0 ? consumed / total : (index + 1) / count);
+    return { start, end: Math.max(start + 0.001, end) };
+  });
+
+  return tokens.map((token, index) => {
+    if (finiteNum(token.start) && finiteNum(token.end) && token.end > token.start) {
+      return { start: token.start, end: token.end };
+    }
+    if (finiteNum(token.start)) {
+      return { start: token.start, end: Math.max(token.start + 0.05, interpolated[index].end) };
+    }
+    return interpolated[index];
+  });
+}
+
+function tokenSweepPct(timeSec: number, span: SweepSpan): number {
+  if (!Number.isFinite(timeSec) || span.end <= span.start) return 0;
+  if (timeSec >= span.end) return 100;
+  if (timeSec <= span.start) return 0;
+  return ((timeSec - span.start) / (span.end - span.start)) * 100;
+}
+
+function applyKaraokeSweep(root: HTMLElement | null, timeSec: number): void {
+  if (!root) return;
+  const nodes = root.querySelectorAll<HTMLElement>('[data-karaoke-sweep]');
+  nodes.forEach((node) => {
+    const start = Number(node.dataset.sweepStart);
+    const end = Number(node.dataset.sweepEnd);
+    const pct = tokenSweepPct(timeSec, { start, end });
+    node.style.setProperty('--sweep', `${pct.toFixed(2)}%`);
+  });
+}
+
+const ROMANIZE_DICT_ERROR =
+  'Could not romanize these lyrics offline. Kana and Hangul work without a download; kanji needs the UniDic dictionary in Settings.';
 
 function asLyricsSyncType(value: string | null | undefined): LyricsSyncType | undefined {
   if (value === 'word' || value === 'line' || value === 'plain') return value;
@@ -247,6 +399,14 @@ export function SongStudioView({
   const [manualLrcText, setManualLrcText] = useState('');
   const [showRomanization, setShowRomanization] = useState(true);
   const [romanizing, setRomanizing] = useState(false);
+  const [localRomanization, setLocalRomanization] = useState<Record<string, string>>({});
+  const autoRomanizedSongIdRef = useRef<string | null>(null);
+  const viewedSongIdRef = useRef(songId);
+  viewedSongIdRef.current = songId;
+  const romanizeLockRef = useRef(false);
+  const generateRomanizationRef = useRef<(options?: { quiet?: boolean }) => Promise<void>>(
+    async () => {},
+  );
   const [lyricOffsetMs, setLyricOffsetMs] = useState(song?.meta.lyricOffsetMs ?? 0);
   const [viewLayout, setViewLayout] = useState<'sheet' | 'timeline'>(
     song?.meta.syncedLrc || (song?.timeline.length ?? 0) === 0 ? 'sheet' : 'timeline',
@@ -380,6 +540,7 @@ export function SongStudioView({
     setSongLoop(false);
     setLoopA(null);
     setLoopB(null);
+    setLocalRomanization({});
     if (songId) {
       void kordoraApi.getCachedInstrumentalTrack(songId).then((cachedPath) => {
         if (cachedPath) setInstrumentalPath(cachedPath);
@@ -451,6 +612,7 @@ export function SongStudioView({
           beat = Math.min(beats - 1, Math.floor(progress * beats));
           nextReady = idx >= 0 && idx + 1 < snap.timeline.length && (evtEnd - t) <= Math.min(0.65, beatDur);
         }
+        applyKaraokeSweep(sheetRef.current, t);
 
         if (
           idx !== prevIdx ||
@@ -617,6 +779,87 @@ export function SongStudioView({
     }
     return transposed;
   }, [song, netShift, lyricOffsetMs]);
+
+  const knownRomanization = useMemo(() => {
+    const map = new Map<string, string>();
+    const put = (text: string, value?: string | null) => {
+      const key = text.trim();
+      const rom = value?.trim();
+      if (key && rom) map.set(key, rom);
+    };
+    if (song) {
+      for (const line of song.meta.timedLyrics ?? []) {
+        if (!line.instrumental) put(line.text, line.romanization);
+      }
+      for (const section of song.sections ?? []) {
+        if (section.instrumental) continue;
+        for (const line of section.lines) put(lyricLineText(line.tokens), line.romanization);
+      }
+    }
+    for (const [text, rom] of Object.entries(localRomanization)) put(text, rom);
+    return map;
+  }, [song, localRomanization]);
+
+  const needsOfflineRomanization = useMemo(() => {
+    if (!song) return false;
+    const timed = song.meta.timedLyrics?.filter((line) => !line.instrumental && line.text.trim()) ?? [];
+    if (timed.length > 0) {
+      return timed.some((line) => lineNeedsRomanization(line.text, line.romanization, knownRomanization));
+    }
+    if (collectRomanizeTargets(song.sections ?? [], knownRomanization).length > 0) return true;
+    if (!displayedSong) return false;
+    return collectRomanizeTargets(displayedSong.sections, knownRomanization).length > 0;
+  }, [song, displayedSong, knownRomanization]);
+
+  useEffect(() => {
+    if (!songId || !showRomanization || !needsOfflineRomanization || romanizing) return;
+    if (autoRomanizedSongIdRef.current === songId) return;
+    if (romanizeLockRef.current) return;
+    autoRomanizedSongIdRef.current = songId;
+    void generateRomanizationRef.current({ quiet: true });
+  }, [songId, showRomanization, needsOfflineRomanization, romanizing]);
+
+  const lyricWindowByKey = useMemo(() => {
+    const map = new Map<string, SweepSpan>();
+    if (!displayedSong) return map;
+    const rows: Array<{ key: string; line: (typeof displayedSong.sections)[number]['lines'][number] }> = [];
+    displayedSong.sections.forEach((section, secIdx) => {
+      if (section.instrumental) return;
+      section.lines.forEach((line, lineIdx) => {
+        rows.push({ key: `${secIdx}:${lineIdx}`, line });
+      });
+    });
+    rows.forEach((row, index) => {
+      let nextStart: number | undefined;
+      for (let next = index + 1; next < rows.length; next++) {
+        const candidate = rows[next].line;
+        const start = finiteNum(candidate.start)
+          ? candidate.start
+          : candidate.tokens.map((token) => token.start).find(finiteNum);
+        if (start !== undefined) {
+          nextStart = start;
+          break;
+        }
+      }
+      const window = resolveLineWindow(row.line, nextStart);
+      if (window) map.set(row.key, window);
+    });
+    return map;
+  }, [displayedSong]);
+
+  const activeLineIdx = useMemo(() => {
+    let best: { key: string; start: number } | null = null;
+    for (const [key, window] of lyricWindowByKey) {
+      if (audioTime < window.start || audioTime >= window.end) continue;
+      if (!best || window.start >= best.start) best = { key, start: window.start };
+    }
+    return best?.key ?? null;
+  }, [lyricWindowByKey, audioTime]);
+
+  useEffect(() => {
+    if (audioPlaying) return;
+    applyKaraokeSweep(sheetRef.current, audioTime);
+  }, [audioPlaying, audioTime, activeLineIdx, viewLayout]);
 
   const formatShownChord = (symbol: string) =>
     easyMode ? simplifyChordSymbol(symbol) : symbol;
@@ -1352,25 +1595,29 @@ export function SongStudioView({
     void runAudioAnalysisNow(mode);
   };
 
-  const needsOfflineRomanization = (() => {
-    const timed = song.meta.timedLyrics?.filter((line) => !line.instrumental && line.text.trim());
-    if (timed && timed.length > 0) {
-      return timed.some((line) => CJK_HANGUL_RE.test(line.text) && !line.romanization?.trim());
-    }
-    return song.sections.some(
-      (section) =>
-        !section.instrumental &&
-        section.lines.some((line) => {
-          const text = lyricLineText(line.tokens);
-          return Boolean(text) && CJK_HANGUL_RE.test(text) && !line.romanization?.trim();
-        }),
-    );
-  })();
-
-  const handleGenerateRomanization = async () => {
-    if (romanizing) return;
+  const handleGenerateRomanization = async (options?: { quiet?: boolean }) => {
+    if (romanizeLockRef.current) return;
+    const requestSongId = songId;
+    romanizeLockRef.current = true;
     setRomanizing(true);
-    setAnalyzeError(null);
+    const quiet = options?.quiet === true;
+    if (!quiet) setAnalyzeError(null);
+    const reportError = (message: string) => {
+      if (!quiet) setAnalyzeError(message);
+    };
+    const stillViewing = () => viewedSongIdRef.current === requestSongId;
+    const rememberRomanization = (overlay: Record<string, string>) => {
+      if (!stillViewing()) return;
+      setLocalRomanization((prev) => ({ ...prev, ...overlay }));
+    };
+    const forgetRomanization = (overlay: Record<string, string>) => {
+      if (!stillViewing()) return;
+      setLocalRomanization((prev) => {
+        const next = { ...prev };
+        for (const key of Object.keys(overlay)) delete next[key];
+        return next;
+      });
+    };
     try {
       const timed = song.meta.timedLyrics;
       if (timed && timed.length > 0) {
@@ -1378,75 +1625,98 @@ export function SongStudioView({
         const texts: string[] = [];
         timed.forEach((line, idx) => {
           if (line.instrumental || !line.text.trim()) return;
-          if (!CJK_HANGUL_RE.test(line.text) || line.romanization?.trim()) return;
+          if (!lineNeedsRomanization(line.text, line.romanization, knownRomanization)) return;
           indexes.push(idx);
           texts.push(line.text);
         });
         if (texts.length === 0) return;
         const romanized = await kordoraApi.romanizeLyricLines(texts);
+        const overlay: Record<string, string> = {};
         const nextTimed = timed.map((line, idx) => {
           const hit = indexes.indexOf(idx);
           if (hit < 0) return line;
           const value = romanized[hit]?.trim();
-          return value ? { ...line, romanization: value } : line;
+          if (!value) return line;
+          overlay[line.text.trim()] = value;
+          return { ...line, romanization: value };
         });
-        const filled = romanized.filter((value) => value.trim()).length;
+        const filled = Object.keys(overlay).length;
         if (filled === 0) {
-          setAnalyzeError(
-            'Could not romanize these lyrics offline. Kana and Hangul work without a download; kanji needs the UniDic dictionary in Settings.',
-          );
+          reportError(ROMANIZE_DICT_ERROR);
           return;
         }
-        await onSaveSongEdit(songId, {
-          ...song,
-          meta: { ...song.meta, timedLyrics: nextTimed },
-          sections: syncTimedLyricsWithTimeline(nextTimed, song.timeline, lyricOffsetMs),
-        });
-        setShowRomanization(true);
-        setExportNotice(
-          `Romanization added to ${filled} line${filled === 1 ? '' : 's'}.`,
-        );
+        if (!stillViewing()) return;
+        rememberRomanization(overlay);
+        try {
+          await onSaveSongEdit(requestSongId, {
+            ...song,
+            meta: { ...song.meta, timedLyrics: nextTimed },
+            sections: syncTimedLyricsWithTimeline(nextTimed, song.timeline, lyricOffsetMs),
+          });
+        } catch (err) {
+          forgetRomanization(overlay);
+          throw err;
+        }
+        if (!quiet && stillViewing()) {
+          setShowRomanization(true);
+          setExportNotice(`Romanization added to ${filled} line${filled === 1 ? '' : 's'}.`);
+        }
         return;
       }
 
-      const targets: { secIdx: number; lineIdx: number }[] = [];
-      const texts: string[] = [];
-      song.sections.forEach((section, secIdx) => {
-        if (section.instrumental) return;
-        section.lines.forEach((line, lineIdx) => {
-          const text = lyricLineText(line.tokens);
-          if (!text || !CJK_HANGUL_RE.test(text) || line.romanization?.trim()) return;
-          targets.push({ secIdx, lineIdx });
-          texts.push(text);
-        });
+      const storedSections = song.sections ?? [];
+      const storedTargets = collectRomanizeTargets(storedSections, knownRomanization);
+      const displayedTargets = collectRomanizeTargets(displayedSong.sections, knownRomanization);
+      const targets = storedTargets.length > 0 ? storedTargets : displayedTargets;
+      if (targets.length === 0) return;
+      const romanized = await kordoraApi.romanizeLyricLines(targets.map((target) => target.text));
+      const overlay: Record<string, string> = {};
+      targets.forEach((target, idx) => {
+        const value = romanized[idx]?.trim();
+        if (value) overlay[target.text] = value;
       });
-      if (texts.length === 0) return;
-      const romanized = await kordoraApi.romanizeLyricLines(texts);
-      const filled = romanized.filter((value) => value.trim()).length;
+      const filled = Object.keys(overlay).length;
       if (filled === 0) {
-        setAnalyzeError(
-          'Could not romanize these lyrics offline. Kana and Hangul work without a download; kanji needs the UniDic dictionary in Settings.',
-        );
+        reportError(ROMANIZE_DICT_ERROR);
         return;
       }
-      const sections = song.sections.map((section, secIdx) => ({
-        ...section,
-        lines: section.lines.map((line, lineIdx) => {
-          const hit = targets.findIndex((target) => target.secIdx === secIdx && target.lineIdx === lineIdx);
-          if (hit < 0) return line;
-          const value = romanized[hit]?.trim();
-          return value ? { ...line, romanization: value } : line;
-        }),
-      }));
-      await onSaveSongEdit(songId, { ...song, sections });
-      setShowRomanization(true);
-      setExportNotice(`Romanization added to ${filled} line${filled === 1 ? '' : 's'}.`);
+      if (!stillViewing()) return;
+      rememberRomanization(overlay);
+      const sections =
+        storedTargets.length > 0
+          ? storedSections.map((section, secIdx) => ({
+              ...section,
+              lines: section.lines.map((line, lineIdx) => {
+                const hit = targets.findIndex(
+                  (target) => target.secIdx === secIdx && target.lineIdx === lineIdx,
+                );
+                if (hit < 0) return line;
+                const value = romanized[hit]?.trim();
+                return value ? { ...line, romanization: value } : line;
+              }),
+            }))
+          : mergeRomanizationByText(storedSections, overlay);
+      const sectionsChanged = sections.some((section, idx) => section !== storedSections[idx]);
+      if (sectionsChanged) {
+        try {
+          await onSaveSongEdit(requestSongId, { ...song, sections });
+        } catch (err) {
+          forgetRomanization(overlay);
+          throw err;
+        }
+      }
+      if (!quiet && stillViewing()) {
+        setShowRomanization(true);
+        setExportNotice(`Romanization added to ${filled} line${filled === 1 ? '' : 's'}.`);
+      }
     } catch (err) {
-      setAnalyzeError(formatFriendlyError(err));
+      reportError(formatFriendlyError(err));
     } finally {
+      romanizeLockRef.current = false;
       setRomanizing(false);
     }
   };
+  generateRomanizationRef.current = handleGenerateRomanization;
 
   const renderInlineDiagram = (symbol: string) => {
     const voicing = chordVoicingCache.get(symbol) ?? buildChord(symbol, tuning);
@@ -1534,7 +1804,13 @@ export function SongStudioView({
           <button
             type="button"
             className={`${styles.toggleBtn} ${showRomanization ? styles.toggleBtnActive : ''}`}
-            onClick={() => setShowRomanization((v) => !v)}
+            onClick={() => {
+              const turningOn = !showRomanization;
+              setShowRomanization(turningOn);
+              if (turningOn && needsOfflineRomanization) {
+                void handleGenerateRomanization();
+              }
+            }}
             aria-pressed={showRomanization}
             title="Show romanization under each lyric line"
           >
@@ -2248,8 +2524,16 @@ export function SongStudioView({
                   </div>
                 ) : (
                   section.lines.map((line, lineIdx) => {
-                    const lineActive = line.tokens.some((t) => isTokenActive(t));
-                    const romanization = line.romanization?.trim();
+                    const lineKey = `${secIdx}:${lineIdx}`;
+                    const sweepWindow = lyricWindowByKey.get(lineKey);
+                    const karaokeFollow = audioPlaying || audioTime > 0.05;
+                    const isSweepLine =
+                      karaokeFollow && !chordsOnly && activeLineIdx === lineKey && Boolean(sweepWindow);
+                    const lineActive = isSweepLine || line.tokens.some((t) => isTokenActive(t));
+                    const lineText = lyricLineText(line.tokens);
+                    const romanization = line.romanization?.trim() || knownRomanization.get(lineText);
+                    const tokenSpans =
+                      isSweepLine && sweepWindow ? resolveTokenSweepSpans(line.tokens, sweepWindow) : null;
                     return (
                       <div
                         key={lineIdx}
@@ -2262,6 +2546,13 @@ export function SongStudioView({
                             const tokActive = isTokenActive(tok);
                             const tokNext = isNextReady && isTokenNext(tok.start);
                             const tokTiming = tokActive ? getTokenTiming(tok) : null;
+                            const sweepSpan = tokenSpans?.[tokIdx];
+                            const sweepStyle =
+                              sweepSpan && !audioPlaying
+                                ? ({
+                                    '--sweep': `${tokenSweepPct(audioTime, sweepSpan).toFixed(2)}%`,
+                                  } as CSSProperties)
+                                : undefined;
                             return (
                               <span key={tokIdx} className={styles.token}>
                                 {shown ? (
@@ -2313,14 +2604,44 @@ export function SongStudioView({
                                   </span>
                                 )}
                                 {!chordsOnly && (
-                                  <span className={styles.lyricText}>{tok.lyric}</span>
+                                  <span
+                                    className={
+                                      sweepSpan
+                                        ? `${styles.lyricText} ${styles.karaokeText} ${styles.karaokeActive}`
+                                        : styles.lyricText
+                                    }
+                                    style={sweepStyle}
+                                    data-karaoke-sweep={sweepSpan ? '1' : undefined}
+                                    data-sweep-start={sweepSpan ? sweepSpan.start : undefined}
+                                    data-sweep-end={sweepSpan ? sweepSpan.end : undefined}
+                                  >
+                                    {tok.lyric}
+                                  </span>
                                 )}
                               </span>
                             );
                           })}
                         </div>
                         {showRomanization && romanization && !chordsOnly && (
-                          <div className={styles.romanizationLine}>{romanization}</div>
+                          <div
+                            className={
+                              isSweepLine && sweepWindow
+                                ? `${styles.romanizationLine} ${styles.karaokeActive}`
+                                : styles.romanizationLine
+                            }
+                            style={
+                              isSweepLine && sweepWindow && !audioPlaying
+                                ? ({
+                                    '--sweep': `${tokenSweepPct(audioTime, sweepWindow).toFixed(2)}%`,
+                                  } as CSSProperties)
+                                : undefined
+                            }
+                            data-karaoke-sweep={isSweepLine && sweepWindow ? '1' : undefined}
+                            data-sweep-start={isSweepLine && sweepWindow ? sweepWindow.start : undefined}
+                            data-sweep-end={isSweepLine && sweepWindow ? sweepWindow.end : undefined}
+                          >
+                            {romanization}
+                          </div>
                         )}
                       </div>
                     );

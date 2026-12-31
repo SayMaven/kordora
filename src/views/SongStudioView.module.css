@@ -561,6 +561,36 @@
   letter-spacing: 0.01em;
 }
 
+.karaokeText.karaokeActive,
+.romanizationLine.karaokeActive {
+  --sweep: 0%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.karaokeText.karaokeActive {
+  background-image: linear-gradient(
+    90deg,
+    var(--c-accent) 0%,
+    var(--c-accent) var(--sweep, 0%),
+    var(--c-ink) var(--sweep, 0%),
+    var(--c-ink) 100%
+  );
+}
+
+.romanizationLine.karaokeActive {
+  background-image: linear-gradient(
+    90deg,
+    var(--c-accent) 0%,
+    var(--c-accent) var(--sweep, 0%),
+    var(--c-muted) var(--sweep, 0%),
+    var(--c-muted) 100%
+  );
+}
+
 .lyricMetaRow {
   display: flex;
   align-items: center;
@@ -649,6 +679,7 @@
 .lyricText {
   white-space: pre-wrap;
   min-height: 22px;
+  color: var(--c-ink);
 }
 
 .editorBox {
