@@ -182,6 +182,7 @@ export interface KordoraSongMeta {
   audioHash?: string;
   syncedLrc?: string;
   lyricOffsetMs?: number;
+  chordOffsetMs?: number;
   lyricsSource?: string;
   lyricsSyncType?: LyricsSyncType;
   timedLyrics?: TimedLyricLine[];
