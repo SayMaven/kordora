@@ -663,6 +663,37 @@ fn segment_japanese_run_spanned(
     out
 }
 
+/// Returns character indices where a new Japanese mora/syllable begins
+/// (e.g. `"iru"` -> `[0, 1]`, `"sashi"` -> `[0, 2]`, `"mabataki"` -> `[0, 2, 4, 6]`).
+fn romaji_mora_starts(chars: &[char]) -> Vec<usize> {
+    let is_vowel = |c: char| matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u');
+    let mut starts = Vec::new();
+    if chars.is_empty() {
+        return starts;
+    }
+    starts.push(0);
+    let mut i = 0;
+    while i < chars.len() {
+        if is_vowel(chars[i]) {
+            if i + 1 < chars.len() {
+                starts.push(i + 1);
+            }
+            i += 1;
+            continue;
+        }
+        // Standalone moraic 'n' before another consonant (e.g. "shinjiteru" -> shi|n|ji|te|ru)
+        if chars[i].eq_ignore_ascii_case(&'n')
+            && i + 1 < chars.len()
+            && !is_vowel(chars[i + 1])
+            && !matches!(chars[i + 1].to_ascii_lowercase(), 'y' | '\'')
+        {
+            starts.push(i + 1);
+        }
+        i += 1;
+    }
+    starts
+}
+
 fn push_spanned_romaji(
     out: &mut [String],
     ranges: &[(usize, usize)],
@@ -695,10 +726,11 @@ fn push_spanned_romaji(
         out[idx].push_str(text);
         return;
     }
-    // Split this single word's romaji cleanly across the tokens that cut through it
+    // Split this single word's romaji cleanly on mora/syllable boundaries (never inside "ru" or "shi")
     let total_bytes: usize = overlapping.iter().map(|(_, s, e)| e - s).sum();
     let chars: Vec<char> = text.chars().collect();
     let total_chars = chars.len();
+    let mora_starts = romaji_mora_starts(&chars);
     let mut cursor = 0usize;
     let mut acc_bytes = 0usize;
     for (pos, &(idx, os, oe)) in overlapping.iter().enumerate() {
@@ -706,8 +738,14 @@ fn push_spanned_romaji(
         let end = if pos + 1 == overlapping.len() {
             total_chars
         } else {
-            ((acc_bytes * total_chars) as f64 / total_bytes as f64)
-                .round() as usize
+            let raw = (acc_bytes * total_chars) / total_bytes;
+            // Snap to nearest mora boundary strictly after cursor
+            mora_starts
+                .iter()
+                .copied()
+                .filter(|&b| b > cursor && b < total_chars)
+                .min_by_key(|&b| b.abs_diff(raw))
+                .unwrap_or_else(|| raw.clamp(cursor, total_chars))
         };
         let end = end.clamp(cursor, total_chars);
         let piece: String = chars[cursor..end].iter().collect();
@@ -1718,6 +1756,22 @@ mod tests {
             mk("人", "名詞", "接尾", "ニン"),
         ]);
         assert_eq!(hitori, "hitori");
+    }
+
+    #[test]
+    fn spanned_romaji_splits_on_mora_boundaries() {
+        let split_two = |tok1: &str, tok2: &str, rom: &str| -> (String, String) {
+            let mut out = vec![String::new(), String::new()];
+            let ranges = [(0, tok1.len()), (tok1.len(), tok1.len() + tok2.len())];
+            push_spanned_romaji(&mut out, &ranges, 0, tok1.len() + tok2.len(), rom, false);
+            (out[0].clone(), out[1].clone())
+        };
+        assert_eq!(split_two("い", "る", "iru"), ("i".to_string(), "ru".to_string()));
+        assert_eq!(split_two("差", "し", "sashi"), ("sa".to_string(), "shi".to_string()));
+        assert_eq!(
+            split_two("瞬", "き", "mabataki"),
+            ("maba".to_string(), "taki".to_string())
+        );
     }
 
     #[test]
