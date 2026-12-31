@@ -36,6 +36,7 @@ interface AiSyncTabProps {
   onQuickWhisperAlign: () => void;
   needsOfflineRomanization: boolean;
   romanizing: boolean;
+  romanizeLabel?: string;
   onGenerateRomanization: () => void;
   errorText: string | null;
   onOpenSettings?: () => void;
@@ -67,6 +68,7 @@ export function AiSyncTab({
   onQuickWhisperAlign,
   needsOfflineRomanization,
   romanizing,
+  romanizeLabel = 'Romanization',
   onGenerateRomanization,
   errorText,
   onOpenSettings,
@@ -217,7 +219,7 @@ export function AiSyncTab({
         </div>
 
         <p className={styles.panelNote}>
-          Uses IPADIC + UniDic for Japanese kanji and built-in rules for Kana &amp; Hangul.
+          Uses IPADIC + UniDic for Japanese, CC-CEDICT for Mandarin Pinyin, and built-in rules for Kana &amp; Hangul.
         </p>
 
         <button
@@ -228,7 +230,7 @@ export function AiSyncTab({
           style={{ width: '100%', justifyContent: 'center' }}
         >
           <Languages size={13} />
-          {romanizing ? 'Romanizing...' : 'Generate / Refresh Romaji'}
+          {romanizing ? 'Romanizing...' : `Generate / Refresh ${romanizeLabel}`}
         </button>
       </div>
 

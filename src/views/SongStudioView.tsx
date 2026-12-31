@@ -2779,6 +2779,7 @@ export function SongStudioView({
               onQuickWhisperAlign={handleQuickWhisperAlign}
               needsOfflineRomanization={needsOfflineRomanization}
               romanizing={romanizing}
+              romanizeLabel={romanizeLabel}
               onGenerateRomanization={() => void handleGenerateRomanization()}
               errorText={analyzeError || lyricsSearchError}
               onOpenSettings={onGoToSettings}
