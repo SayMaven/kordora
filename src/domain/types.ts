@@ -134,6 +134,32 @@ export interface SongLineToken {
 export interface SongSectionLine {
   start?: number;
   tokens: SongLineToken[];
+  romanization?: string;
+}
+
+export type LyricsSyncType = 'word' | 'line' | 'plain';
+
+export interface TimedLyricPart {
+  startMs: number;
+  durMs: number;
+  text: string;
+  bg?: boolean;
+}
+
+export interface TimedLyricLine {
+  startMs: number;
+  durMs: number;
+  text: string;
+  parts: TimedLyricPart[];
+  romanization?: string | null;
+  section?: string | null;
+  instrumental?: boolean;
+}
+
+export interface UnisonCredit {
+  videoId: string;
+  submitterName?: string | null;
+  submitterKeyId?: string | null;
 }
 
 export interface SongSection {
@@ -156,6 +182,10 @@ export interface KordoraSongMeta {
   audioHash?: string;
   syncedLrc?: string;
   lyricOffsetMs?: number;
+  lyricsSource?: string;
+  lyricsSyncType?: LyricsSyncType;
+  timedLyrics?: TimedLyricLine[];
+  unisonCredit?: UnisonCredit;
 }
 
 export interface KordoraSong {
