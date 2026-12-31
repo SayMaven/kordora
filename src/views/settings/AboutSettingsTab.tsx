@@ -23,7 +23,7 @@ export function AboutSettingsTab({ appInfo }: AboutSettingsTabProps) {
               <h2 className={styles.sectionTitle}>
                 {appInfo?.name ?? 'Kordora'}{' '}
                 <span className={`${styles.badge} ${styles.badgeAccent}`} style={{ marginLeft: 6 }}>
-                  v{appInfo?.version ?? '0.2.0'}
+                  v{appInfo?.version ?? '0.2.1'}
                 </span>
               </h2>
               <p className={styles.sectionDesc}>
@@ -108,8 +108,8 @@ export function AboutSettingsTab({ appInfo }: AboutSettingsTabProps) {
             <span>Unison · NetEase yrc · LRCLIB · QQ Music · Whisper</span>
           </li>
           <li>
-            <strong>Romaji</strong>
-            <span>Lindera IPADIC + UniDic · Built-in Kana &amp; Hangul</span>
+            <strong>Romanization</strong>
+            <span>Lindera IPADIC + UniDic · CC-CEDICT (CC BY-SA 4.0) · Hangul</span>
           </li>
           <li>
             <strong>Media</strong>

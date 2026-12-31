@@ -19,6 +19,7 @@ import { playMetronomeClick, strumMidiNotes } from '../audio/webAudioEngine';
 import { ChordDiagramSvg } from '../components/ChordDiagramSvg';
 import { Badge, Button, EmptyState } from '../components/ui';
 import { StudioHeader } from './studio/StudioHeader';
+import { findAdjacentChordStart, shiftTimelineByOffset } from '../domain/chordOffset';
 import { StudioLiveHud } from './studio/StudioLiveHud';
 import { StudioInspector, type StudioInspectorTab } from './studio/StudioInspector';
 import { PlayTab } from './studio/inspector/PlayTab';
@@ -474,6 +475,7 @@ export function SongStudioView({
     async () => {},
   );
   const [lyricOffsetMs, setLyricOffsetMs] = useState(song?.meta.lyricOffsetMs ?? 0);
+  const [chordOffsetMs, setChordOffsetMs] = useState(song?.meta.chordOffsetMs ?? 0);
   const [viewLayout, setViewLayout] = useState<'sheet' | 'timeline'>(
     song?.meta.syncedLrc || (song?.timeline.length ?? 0) === 0 ? 'sheet' : 'timeline',
   );
@@ -624,7 +626,34 @@ export function SongStudioView({
     setCapo(song.meta.capo);
     setBpm(song.meta.defaultBpm || 100);
     setLyricOffsetMs(song.meta.lyricOffsetMs ?? 0);
+    setChordOffsetMs(song.meta.chordOffsetMs ?? 0);
   }, [songId]);
+
+  useEffect(() => {
+    if (!song || song.timeline.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '[') {
+        e.preventDefault();
+        setChordOffsetMs((ms) => Math.max(-15000, ms - 50));
+      } else if (e.key === ']') {
+        e.preventDefault();
+        setChordOffsetMs((ms) => Math.min(15000, ms + 50));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [song]);
 
   useEffect(() => {
     if (!song) return;
@@ -827,24 +856,44 @@ export function SongStudioView({
   const displayedSong = useMemo(() => {
     if (!song) return null;
     const transposed = transposeSong(song, netShift);
-    const timedLyrics = transposed.meta.timedLyrics;
+    const shiftedTimeline = shiftTimelineByOffset(transposed.timeline, chordOffsetMs);
+    const withOffset =
+      shiftedTimeline === transposed.timeline
+        ? transposed
+        : { ...transposed, timeline: shiftedTimeline };
+    const timedLyrics = withOffset.meta.timedLyrics;
     if (timedLyrics && timedLyrics.length > 0) {
       return {
-        ...transposed,
-        sections: syncTimedLyricsWithTimeline(timedLyrics, transposed.timeline, lyricOffsetMs),
+        ...withOffset,
+        sections: syncTimedLyricsWithTimeline(timedLyrics, withOffset.timeline, lyricOffsetMs),
       };
     }
-    if (transposed.meta.syncedLrc && transposed.timeline.length > 0) {
-      const parsedLrc = parseLrc(transposed.meta.syncedLrc);
+    if (withOffset.meta.syncedLrc && withOffset.timeline.length > 0) {
+      const parsedLrc = parseLrc(withOffset.meta.syncedLrc);
       if (parsedLrc.length > 0) {
         return {
-          ...transposed,
-          sections: pairLyricsWithTimeline(parsedLrc, transposed.timeline, lyricOffsetMs),
+          ...withOffset,
+          sections: pairLyricsWithTimeline(parsedLrc, withOffset.timeline, lyricOffsetMs),
         };
       }
     }
-    return transposed;
-  }, [song, netShift, lyricOffsetMs]);
+    return withOffset;
+  }, [song, netShift, lyricOffsetMs, chordOffsetMs]);
+
+  const romanizeLabel = useMemo(() => {
+    if (!song) return 'Romaji';
+    const sample = [
+      song.meta.syncedLrc ?? '',
+      ...(song.meta.timedLyrics ?? []).map((l) => l.text),
+      ...song.sections.flatMap((s) =>
+        s.lines.flatMap((l) => l.tokens.map((t) => t.lyric ?? '')),
+      ),
+    ].join('');
+    if (/[\u3040-\u30ff]/.test(sample)) return 'Romaji';
+    if (/[\uac00-\ud7af]/.test(sample)) return 'Romanize';
+    if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(sample)) return 'Pinyin';
+    return 'Romaji';
+  }, [song]);
 
   const knownRomanization = useMemo(() => {
     const map = new Map<string, string>();
@@ -1512,6 +1561,7 @@ export function SongStudioView({
         capo,
         defaultBpm: bpm,
         lyricOffsetMs,
+        chordOffsetMs,
       },
       timeline: nextTimeline,
     });
@@ -1626,6 +1676,7 @@ export function SongStudioView({
         capo,
         defaultBpm: bpm,
         lyricOffsetMs,
+        chordOffsetMs,
       },
     };
     const safeTitle = song.meta.title
@@ -1767,6 +1818,7 @@ export function SongStudioView({
     setAnalyzing(true);
     try {
       await onAnalyzeAudio(songId, useDemucs);
+      setChordOffsetMs(0);
     } catch (err) {
       setAnalyzeError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -2017,6 +2069,17 @@ export function SongStudioView({
               if (turningOn && needsOfflineRomanization) {
                 void handleGenerateRomanization();
               }
+            }}
+            romanizeLabel={romanizeLabel}
+            canJumpPrevChord={displayedSong.timeline.length > 0}
+            canJumpNextChord={displayedSong.timeline.length > 0}
+            onJumpPrevChord={() => {
+              const target = findAdjacentChordStart(displayedSong.timeline, audioTime, 'prev');
+              if (target !== null) seekAllAudio(target);
+            }}
+            onJumpNextChord={() => {
+              const target = findAdjacentChordStart(displayedSong.timeline, audioTime, 'next');
+              if (target !== null) seekAllAudio(target);
             }}
           />
 
@@ -2608,6 +2671,22 @@ export function SongStudioView({
                 void onSaveSongEdit(songId, {
                   ...song,
                   meta: { ...song.meta, lyricOffsetMs },
+                  sections: displayedSong.sections,
+                });
+              }}
+              hasTimeline={song.timeline.length > 0}
+              chordOffsetMs={chordOffsetMs}
+              savedChordOffsetMs={song.meta.chordOffsetMs ?? 0}
+              onChangeChordOffsetMs={(delta) =>
+                setChordOffsetMs((ms) => Math.max(-15000, Math.min(15000, ms + delta)))
+              }
+              onSetChordOffsetMs={(value) =>
+                setChordOffsetMs(Math.max(-15000, Math.min(15000, Math.round(value))))
+              }
+              onSaveChordOffset={() => {
+                void onSaveSongEdit(songId, {
+                  ...song,
+                  meta: { ...song.meta, chordOffsetMs },
                   sections: displayedSong.sections,
                 });
               }}

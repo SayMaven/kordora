@@ -623,6 +623,38 @@ export const kordoraApi = {
     return () => {};
   },
 
+  async checkPinyinDict(): Promise<RomanizationDictStatus> {
+    if (!isTauriRuntime()) {
+      return { installed: false, path: '', sizeBytes: 0, entryCount: 0 };
+    }
+    return invoke<RomanizationDictStatus>('check_pinyin_dict');
+  },
+
+  async downloadPinyinDict(): Promise<RomanizationDictStatus> {
+    if (!isTauriRuntime()) {
+      throw new Error('Unduhan kamus Pinyin hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<RomanizationDictStatus>('download_pinyin_dict');
+  },
+
+  async deletePinyinDict(): Promise<RomanizationDictStatus> {
+    if (!isTauriRuntime()) {
+      throw new Error('Penghapusan kamus Pinyin hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<RomanizationDictStatus>('delete_pinyin_dict');
+  },
+
+  async listenPinyinDownloadProgress(
+    handler: (evt: RomanizationProgressEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<RomanizationProgressEvent>('pinyin-dict-progress', (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
+  },
+
   async alignPlainLyrics(
     songId: string,
     plainLyrics: string,

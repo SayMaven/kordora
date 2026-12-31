@@ -299,22 +299,25 @@ export function SettingsView({
     null,
   );
   const [romaDict, setRomaDict] = useState<RomanizationDictStatus | null>(null);
+  const [pinyinDict, setPinyinDict] = useState<RomanizationDictStatus | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadCacheInfo = async (forceRefresh = false) => {
     setLoadingCache(true);
     setErrorMsg(null);
     try {
-      const [info, tools, appMeta, dict] = await Promise.all([
+      const [info, tools, appMeta, dict, pyDict] = await Promise.all([
         kordoraApi.getStorageCacheInfo(forceRefresh),
         kordoraApi.checkMediaTools(forceRefresh),
         kordoraApi.getAppInfo(),
         kordoraApi.checkRomanizationDict().catch(() => null),
+        kordoraApi.checkPinyinDict().catch(() => null),
       ]);
       setCacheInfo(info);
       setMediaTools(tools);
       setAppInfo(appMeta);
       setRomaDict(dict);
+      setPinyinDict(pyDict);
       if (info) {
         setCachePathInput(info.modelCacheDir);
         setMediaPathInput(info.mediaCacheDir);
@@ -400,6 +403,42 @@ export function SettingsView({
       const status = await kordoraApi.deleteRomanizationDict();
       setRomaDict(status);
       onNotify('Romanization dictionary removed.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDownloadPinyinDict = async () => {
+    setBusyKey('dl:pinyin');
+    setDownloadProgress({ percent: 5, message: 'Preparing CC-CEDICT Pinyin download...' });
+    setErrorMsg(null);
+    const unlisten = await kordoraApi.listenPinyinDownloadProgress((evt) => {
+      setDownloadProgress({ percent: evt.percent, message: evt.message });
+    });
+    try {
+      const status = await kordoraApi.downloadPinyinDict();
+      setPinyinDict(status);
+      onNotify(
+        `Pinyin dictionary (CC-CEDICT) installed · ${status.entryCount.toLocaleString()} entries.`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      unlisten();
+      setBusyKey(null);
+      setDownloadProgress(null);
+    }
+  };
+
+  const handleDeletePinyinDict = async () => {
+    setBusyKey('rm:pinyin');
+    setErrorMsg(null);
+    try {
+      const status = await kordoraApi.deletePinyinDict();
+      setPinyinDict(status);
+      onNotify('Pinyin dictionary removed.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -572,7 +611,8 @@ export function SettingsView({
   const showLanguage = matchesQuery('Primary Lyrics Language auto detect Indonesian English Japanese');
   const showWhisperDemucs = matchesQuery('Separate Vocals Before Whisper Demucs isolate vocals clean stem alignment');
   const showRomajiDict = matchesQuery('Romanization Dictionary IPADIC UniDic Japanese kanji romaji');
-  const showLyricsSection = showWhisperPref || showWhisperModel || showLanguage || showWhisperDemucs || showRomajiDict;
+  const showPinyinDict = matchesQuery('Mandarin Pinyin Dictionary CC-CEDICT Chinese Hanzi tone marks');
+  const showLyricsSection = showWhisperPref || showWhisperModel || showLanguage || showWhisperDemucs || showRomajiDict || showPinyinDict;
 
   const showYtDlp = matchesQuery('yt-dlp YouTube audio downloader');
   const showFfmpeg = matchesQuery('FFmpeg ffprobe audio decoder cover art');
@@ -775,7 +815,13 @@ export function SettingsView({
                     )}
                   </span>
                   <span className={styles.readinessSub}>
-                    {romaDict?.installed ? 'IPADIC ready' : 'Optional'}
+                    {romaDict?.installed && pinyinDict?.installed
+                      ? 'JP + ZH ready'
+                      : romaDict?.installed
+                        ? 'IPADIC ready'
+                        : pinyinDict?.installed
+                          ? 'Pinyin ready'
+                          : 'Optional'}
                   </span>
                 </button>
               </div>
@@ -1120,6 +1166,48 @@ export function SettingsView({
                             className={`${styles.btn} ${styles.btnSm}`}
                             disabled={busyKey !== null}
                             onClick={() => void handleDeleteRomanizationDict()}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {showPinyinDict && (
+                    <div className={styles.settingRow}>
+                      <div className={styles.settingInfo}>
+                        <span className={styles.settingLabel}>
+                          Mandarin Pinyin Dictionary (CC-CEDICT)
+                          {pinyinDict?.installed ? (
+                            <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                              <CheckCircle2 size={11} /> Installed ·{' '}
+                              {(pinyinDict.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                            </span>
+                          ) : (
+                            <span className={`${styles.badge} ${styles.badgeWarn}`}>Optional</span>
+                          )}
+                        </span>
+                        <span className={styles.settingHint}>
+                          Phrase-aware Pinyin with tone marks for Simplified &amp; Traditional Chinese.
+                        </span>
+                      </div>
+                      <div className={styles.btnRow}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${pinyinDict?.installed ? styles.btnSm : styles.btnPrimary}`}
+                          disabled={busyKey !== null}
+                          onClick={() => void handleDownloadPinyinDict()}
+                        >
+                          <Download size={14} />
+                          {busyKey === 'dl:pinyin' ? 'Downloading...' : pinyinDict?.installed ? 'Update' : 'Download'}
+                        </button>
+                        {pinyinDict?.installed && (
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnSm}`}
+                            disabled={busyKey !== null}
+                            onClick={() => void handleDeletePinyinDict()}
                           >
                             <Trash2 size={13} /> Delete
                           </button>
