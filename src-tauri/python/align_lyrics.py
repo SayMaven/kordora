@@ -46,8 +46,12 @@ def detect_language_hint(
     if explicit_lang and explicit_lang != "auto":
         return explicit_lang
     sample = " ".join(lines)
-    if re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", sample):
+    if re.search(r"[\u3040-\u30ff]", sample):
         return "ja"
+    if re.search(r"[\uac00-\ud7af]", sample):
+        return "ko"
+    if re.search(r"[\u4e00-\u9fff\u3400-\u4dbf]", sample):
+        return "zh"
     if model is not None and audio_path is not None:
         try:
             import whisper

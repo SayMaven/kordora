@@ -27,7 +27,7 @@ import styles from './SettingsView.module.css';
 export type ChordEngineOption = 'btc-transformer' | 'crema-onnx' | 'dsp-fallback';
 export type BtcVocaOption = 'large' | 'small';
 export type WhisperModelOption = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3' | 'turbo';
-export type AlignLanguageOption = 'auto' | 'id' | 'ja' | 'en';
+export type AlignLanguageOption = 'auto' | 'id' | 'ja' | 'zh' | 'ko' | 'en';
 type SettingsTab = 'general' | 'ai' | 'storage' | 'about';
 
 interface SettingsViewProps {
@@ -234,9 +234,11 @@ const WHISPER_MODEL_OPTIONS: {
 ];
 
 const LANGUAGE_OPTIONS: readonly SelectOption<AlignLanguageOption>[] = [
-  { value: 'auto', label: 'Auto-Detect', subtitle: 'Automatically detects Latin & Japanese lyrics' },
+  { value: 'auto', label: 'Auto-Detect', subtitle: 'Automatically detects Japanese, Mandarin, Korean & Latin lyrics' },
   { value: 'id', label: 'Indonesian', subtitle: 'Optimized for Indonesian vocals' },
   { value: 'ja', label: 'Japanese', subtitle: 'Optimized for Kanji / Hiragana / Katakana' },
+  { value: 'zh', label: 'Mandarin', subtitle: 'Optimized for Simplified & Traditional Chinese' },
+  { value: 'ko', label: 'Korean', subtitle: 'Optimized for Hangul vocals' },
   { value: 'en', label: 'English', subtitle: 'Optimized for English vocals' },
 ];
 
@@ -608,7 +610,7 @@ export function SettingsView({
 
   const showWhisperPref = matchesQuery('Whisper lyrics alignment model tiny base small medium large');
   const showWhisperModel = matchesQuery(`Whisper ${whisperModel} lyrics sync download`);
-  const showLanguage = matchesQuery('Primary Lyrics Language auto detect Indonesian English Japanese');
+  const showLanguage = matchesQuery('Primary Lyrics Language auto detect Indonesian English Japanese Mandarin Chinese Korean');
   const showWhisperDemucs = matchesQuery('Separate Vocals Before Whisper Demucs isolate vocals clean stem alignment');
   const showRomajiDict = matchesQuery('Romanization Dictionary IPADIC UniDic Japanese kanji romaji');
   const showPinyinDict = matchesQuery('Mandarin Pinyin Dictionary CC-CEDICT Chinese Hanzi tone marks');

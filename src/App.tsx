@@ -178,7 +178,12 @@ export function App() {
             }
             if (
               entry.key === 'alignLanguage' &&
-              (val === 'auto' || val === 'id' || val === 'ja' || val === 'en')
+              (val === 'auto' ||
+                val === 'id' ||
+                val === 'ja' ||
+                val === 'zh' ||
+                val === 'ko' ||
+                val === 'en')
             ) {
               setAlignLanguage(val);
             }
