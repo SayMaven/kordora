@@ -708,6 +708,11 @@ fn load_cedict_file(path: &Path) -> CedictDict {
         };
         ingest_cedict_line(&mut dict, &line);
     }
+    // Override rare archaic single-char readings that sort ahead of common lyrics readings in CC-CEDICT.
+    for (surface, pinyin) in [("合", "hé"), ("合声", "hé shēng")] {
+        insert_cedict_surface(&mut dict, surface, pinyin, false);
+        dict.map.insert(surface.to_string(), pinyin.to_string());
+    }
     dict
 }
 

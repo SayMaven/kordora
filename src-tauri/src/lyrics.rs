@@ -1472,10 +1472,71 @@ fn parse_yrc_line(line: &str) -> Option<TimedLyricLine> {
     Some(lyric_line(start, dur.max(0), text, words))
 }
 
+fn is_netease_credit_line(text: &str) -> bool {
+    let trimmed = text.trim();
+    let Some(colon_idx) = trimmed.find([':', '：']) else {
+        return false;
+    };
+    let head = trimmed[..colon_idx].trim();
+    if head.is_empty() || head.chars().count() > 40 {
+        return false;
+    }
+    const CREDIT_PREFIXES: &[&str] = &[
+        "OP",
+        "SP",
+        "作词",
+        "作詞",
+        "作曲",
+        "编曲",
+        "編曲",
+        "混音",
+        "母带",
+        "母帶",
+        "制作人",
+        "製作人",
+        "监制",
+        "監製",
+        "合声",
+        "和声",
+        "和聲",
+        "配唱",
+        "录音",
+        "錄音",
+        "统筹",
+        "統籌",
+        "音乐统筹",
+        "音樂統籌",
+        "吉他",
+        "贝斯",
+        "钢琴",
+        "弦乐",
+        "营销",
+        "宣传",
+        "企划",
+        "出品",
+        "发行",
+        "發行",
+        "词",
+        "曲",
+        "Lyricist",
+        "Composer",
+        "Arranger",
+        "Producer",
+        "Mixed by",
+        "Mastered by",
+        "Backing vocals",
+        "Harmony writing",
+    ];
+    CREDIT_PREFIXES.iter().any(|prefix| head.starts_with(prefix))
+}
+
 fn parse_yrc(text: &str) -> Vec<TimedLyricLine> {
     let mut lines = Vec::new();
     for raw in text.lines() {
         if let Some(line) = parse_yrc_line(raw) {
+            if is_netease_credit_line(&line.text) {
+                continue;
+            }
             lines.push(line);
         }
     }
