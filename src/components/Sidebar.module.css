@@ -17,6 +17,25 @@
   padding: 14px 8px;
 }
 
+.collapsed .top,
+.collapsed .nav,
+.collapsed .footer {
+  width: 100%;
+  align-items: center;
+}
+
+.collapsed .brandRow {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.collapsed .collapseBtn {
+  width: 34px;
+  height: 30px;
+}
+
 .top {
   display: flex;
   flex-direction: column;
@@ -58,7 +77,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.collapseBtn:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
 }
 
 .collapseBtn:hover {
@@ -93,8 +118,10 @@
 }
 
 .collapsed .navBtn {
+  width: 40px;
+  height: 40px;
   justify-content: center;
-  padding: 9px;
+  padding: 0;
 }
 
 .navBtn:hover {
@@ -174,8 +201,10 @@
 }
 
 .collapsed .iconBtn {
+  width: 38px;
+  height: 36px;
   justify-content: center;
-  padding: 8px;
+  padding: 0;
 }
 
 .iconBtn:hover {
