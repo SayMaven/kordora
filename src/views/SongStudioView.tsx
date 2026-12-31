@@ -34,7 +34,7 @@ import {
 import { playMetronomeClick, strumMidiNotes } from '../audio/webAudioEngine';
 import { ChordDiagramSvg } from '../components/ChordDiagramSvg';
 import { Badge, Button, EmptyState, SegmentedControl } from '../components/ui';
-import { pairLyricsWithTimeline, parseLrc } from '../domain/lrcSync';
+import { pairLyricsWithTimeline, parseLrc, syncTimedLyricsWithTimeline } from '../domain/lrcSync';
 import {
   deleteTimelineChord,
   insertTimelineChordAfter,
@@ -62,7 +62,14 @@ import {
   songToChordPro,
   transposeSong,
 } from '../domain/songFormat';
-import type { ChordVoicing, KordoraSong, TuningPreset } from '../domain/types';
+import type {
+  ChordVoicing,
+  KordoraSong,
+  LyricsSyncType,
+  TimedLyricLine,
+  TuningPreset,
+  UnisonCredit,
+} from '../domain/types';
 import { resolveAudioSrc, type LyricsFetchResult } from '../lib/kordoraApi';
 import styles from './SongStudioView.module.css';
 
@@ -71,6 +78,69 @@ function formatTimeSec(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+const CJK_HANGUL_RE = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
+
+function lyricLineText(tokens: readonly { lyric: string }[]): string {
+  return tokens.map((token) => token.lyric).join('').trim();
+}
+
+function asLyricsSyncType(value: string | null | undefined): LyricsSyncType | undefined {
+  if (value === 'word' || value === 'line' || value === 'plain') return value;
+  return undefined;
+}
+
+function lyricsProviderLabel(source: string): string {
+  switch (source) {
+    case 'unison':
+      return 'Unison';
+    case 'netease':
+      return 'NetEase';
+    case 'qq_music':
+      return 'QQ Music';
+    case 'lrclib':
+      return 'LRCLIB';
+    default: {
+      const cleaned = source.replace(/[_-]+/g, ' ').trim();
+      return cleaned ? cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase()) : 'Unknown';
+    }
+  }
+}
+
+function lyricsSyncLabel(
+  syncType: string | null | undefined,
+  hasSyncedLrc: boolean,
+): 'Word' | 'Line' | 'Plain' {
+  const known = asLyricsSyncType(syncType);
+  if (known === 'word') return 'Word';
+  if (known === 'line') return 'Line';
+  if (known === 'plain') return 'Plain';
+  return hasSyncedLrc ? 'Line' : 'Plain';
+}
+
+function resolveLyricsSyncType(
+  explicit: string | null | undefined,
+  timedLines: readonly TimedLyricLine[],
+  syncedLrc: string | null,
+): LyricsSyncType {
+  return (
+    asLyricsSyncType(explicit) ??
+    (timedLines.some((line) => line.parts?.some((part) => part.durMs > 0))
+      ? 'word'
+      : timedLines.length > 0 || Boolean(syncedLrc?.trim())
+        ? 'line'
+        : 'plain')
+  );
+}
+
+interface LyricsApplyPayload {
+  syncedLrc?: string | null;
+  plainLyrics?: string | null;
+  source?: string;
+  syncType?: string;
+  timedLines?: TimedLyricLine[];
+  unisonCredit?: UnisonCredit | null;
 }
 
 // Prefer G (7), C (0), D (2), E (4), A (9) for major keys; Em (4), Am (9), Dm (2) for minor keys.
@@ -175,6 +245,8 @@ export function SongStudioView({
   const [lyricsCandidates, setLyricsCandidates] = useState<LyricsCandidate[]>([]);
   const [lyricsSearchError, setLyricsSearchError] = useState<string | null>(null);
   const [manualLrcText, setManualLrcText] = useState('');
+  const [showRomanization, setShowRomanization] = useState(true);
+  const [romanizing, setRomanizing] = useState(false);
   const [lyricOffsetMs, setLyricOffsetMs] = useState(song?.meta.lyricOffsetMs ?? 0);
   const [viewLayout, setViewLayout] = useState<'sheet' | 'timeline'>(
     song?.meta.syncedLrc || (song?.timeline.length ?? 0) === 0 ? 'sheet' : 'timeline',
@@ -527,6 +599,13 @@ export function SongStudioView({
   const displayedSong = useMemo(() => {
     if (!song) return null;
     const transposed = transposeSong(song, netShift);
+    const timedLyrics = transposed.meta.timedLyrics;
+    if (timedLyrics && timedLyrics.length > 0) {
+      return {
+        ...transposed,
+        sections: syncTimedLyricsWithTimeline(timedLyrics, transposed.timeline, lyricOffsetMs),
+      };
+    }
     if (transposed.meta.syncedLrc && transposed.timeline.length > 0) {
       const parsedLrc = parseLrc(transposed.meta.syncedLrc);
       if (parsedLrc.length > 0) {
@@ -841,12 +920,35 @@ export function SongStudioView({
     setQuickEditChord(shownNext);
   };
 
-  const applyLyricsToSong = async (
-    syncedLrc: string | null,
-    plainLyrics: string | null,
-  ) => {
+  const applyLyricsToSong = async (payload: LyricsApplyPayload) => {
     if (!song) return;
-    if (syncedLrc && syncedLrc.trim()) {
+    const syncedLrc = payload.syncedLrc?.trim() ? payload.syncedLrc : null;
+    const plainLyrics = payload.plainLyrics ?? null;
+    const timedLines = payload.timedLines ?? [];
+    const syncType = resolveLyricsSyncType(payload.syncType, timedLines, syncedLrc);
+    const lyricsMeta = {
+      lyricsSource: payload.source || undefined,
+      lyricsSyncType: syncType,
+      timedLyrics: timedLines.length > 0 ? timedLines : undefined,
+      unisonCredit: payload.unisonCredit?.videoId ? payload.unisonCredit : undefined,
+    };
+
+    if (timedLines.length > 0) {
+      await onSaveSongEdit(songId, {
+        ...song,
+        meta: {
+          ...song.meta,
+          syncedLrc: syncedLrc ?? undefined,
+          lyricOffsetMs,
+          ...lyricsMeta,
+        },
+        sections: syncTimedLyricsWithTimeline(timedLines, song.timeline, lyricOffsetMs),
+      });
+      setViewLayout('sheet');
+      return;
+    }
+
+    if (syncedLrc) {
       const parsedLrc = parseLrc(syncedLrc);
       if (parsedLrc.length > 0) {
         const pairedSections =
@@ -863,6 +965,7 @@ export function SongStudioView({
             ...song.meta,
             syncedLrc,
             lyricOffsetMs,
+            ...lyricsMeta,
           },
           sections: pairedSections,
         });
@@ -884,7 +987,13 @@ export function SongStudioView({
       ];
       await onSaveSongEdit(songId, {
         ...song,
-        meta: { ...song.meta, syncedLrc: undefined },
+        meta: {
+          ...song.meta,
+          syncedLrc: undefined,
+          ...lyricsMeta,
+          lyricsSyncType: 'plain' as const,
+          timedLyrics: undefined,
+        },
         sections: plainSections,
       });
       setViewLayout('sheet');
@@ -904,7 +1013,11 @@ export function SongStudioView({
         alignLanguage === 'auto' ? undefined : alignLanguage,
       );
       setManualLrcText(res.syncedLrc);
-      await applyLyricsToSong(res.syncedLrc, null);
+      await applyLyricsToSong({
+        syncedLrc: res.syncedLrc,
+        source: 'whisper',
+        syncType: 'line',
+      });
       setLyricsModalOpen(false);
     } catch (err) {
       setLyricsSearchError(formatFriendlyError(err));
@@ -1239,6 +1352,102 @@ export function SongStudioView({
     void runAudioAnalysisNow(mode);
   };
 
+  const needsOfflineRomanization = (() => {
+    const timed = song.meta.timedLyrics?.filter((line) => !line.instrumental && line.text.trim());
+    if (timed && timed.length > 0) {
+      return timed.some((line) => CJK_HANGUL_RE.test(line.text) && !line.romanization?.trim());
+    }
+    return song.sections.some(
+      (section) =>
+        !section.instrumental &&
+        section.lines.some((line) => {
+          const text = lyricLineText(line.tokens);
+          return Boolean(text) && CJK_HANGUL_RE.test(text) && !line.romanization?.trim();
+        }),
+    );
+  })();
+
+  const handleGenerateRomanization = async () => {
+    if (romanizing) return;
+    setRomanizing(true);
+    setAnalyzeError(null);
+    try {
+      const timed = song.meta.timedLyrics;
+      if (timed && timed.length > 0) {
+        const indexes: number[] = [];
+        const texts: string[] = [];
+        timed.forEach((line, idx) => {
+          if (line.instrumental || !line.text.trim()) return;
+          if (!CJK_HANGUL_RE.test(line.text) || line.romanization?.trim()) return;
+          indexes.push(idx);
+          texts.push(line.text);
+        });
+        if (texts.length === 0) return;
+        const romanized = await kordoraApi.romanizeLyricLines(texts);
+        const nextTimed = timed.map((line, idx) => {
+          const hit = indexes.indexOf(idx);
+          if (hit < 0) return line;
+          const value = romanized[hit]?.trim();
+          return value ? { ...line, romanization: value } : line;
+        });
+        const filled = romanized.filter((value) => value.trim()).length;
+        if (filled === 0) {
+          setAnalyzeError(
+            'Could not romanize these lyrics offline. Kana and Hangul work without a download; kanji needs the UniDic dictionary in Settings.',
+          );
+          return;
+        }
+        await onSaveSongEdit(songId, {
+          ...song,
+          meta: { ...song.meta, timedLyrics: nextTimed },
+          sections: syncTimedLyricsWithTimeline(nextTimed, song.timeline, lyricOffsetMs),
+        });
+        setShowRomanization(true);
+        setExportNotice(
+          `Romanization added to ${filled} line${filled === 1 ? '' : 's'}.`,
+        );
+        return;
+      }
+
+      const targets: { secIdx: number; lineIdx: number }[] = [];
+      const texts: string[] = [];
+      song.sections.forEach((section, secIdx) => {
+        if (section.instrumental) return;
+        section.lines.forEach((line, lineIdx) => {
+          const text = lyricLineText(line.tokens);
+          if (!text || !CJK_HANGUL_RE.test(text) || line.romanization?.trim()) return;
+          targets.push({ secIdx, lineIdx });
+          texts.push(text);
+        });
+      });
+      if (texts.length === 0) return;
+      const romanized = await kordoraApi.romanizeLyricLines(texts);
+      const filled = romanized.filter((value) => value.trim()).length;
+      if (filled === 0) {
+        setAnalyzeError(
+          'Could not romanize these lyrics offline. Kana and Hangul work without a download; kanji needs the UniDic dictionary in Settings.',
+        );
+        return;
+      }
+      const sections = song.sections.map((section, secIdx) => ({
+        ...section,
+        lines: section.lines.map((line, lineIdx) => {
+          const hit = targets.findIndex((target) => target.secIdx === secIdx && target.lineIdx === lineIdx);
+          if (hit < 0) return line;
+          const value = romanized[hit]?.trim();
+          return value ? { ...line, romanization: value } : line;
+        }),
+      }));
+      await onSaveSongEdit(songId, { ...song, sections });
+      setShowRomanization(true);
+      setExportNotice(`Romanization added to ${filled} line${filled === 1 ? '' : 's'}.`);
+    } catch (err) {
+      setAnalyzeError(formatFriendlyError(err));
+    } finally {
+      setRomanizing(false);
+    }
+  };
+
   const renderInlineDiagram = (symbol: string) => {
     const voicing = chordVoicingCache.get(symbol) ?? buildChord(symbol, tuning);
     if (!voicing) return null;
@@ -1321,6 +1530,17 @@ export function SongStudioView({
             <Eye size={13} />
             {chordsOnly ? 'Chords Only' : 'Lyrics + Chords'}
           </button>
+
+          <button
+            type="button"
+            className={`${styles.toggleBtn} ${showRomanization ? styles.toggleBtnActive : ''}`}
+            onClick={() => setShowRomanization((v) => !v)}
+            aria-pressed={showRomanization}
+            title="Show romanization under each lyric line"
+          >
+            <Languages size={13} />
+            Romanization
+          </button>
         </div>
 
         <div className={styles.topbarRight} ref={menuGroupRef}>
@@ -1393,7 +1613,14 @@ export function SongStudioView({
                           setFetchingLyrics(true);
                           try {
                             const res = await onFetchLyrics(songId);
-                            await applyLyricsToSong(res.syncedLrc, res.plainLyrics);
+                            await applyLyricsToSong({
+                              syncedLrc: res.syncedLrc,
+                              plainLyrics: res.plainLyrics,
+                              source: res.source,
+                              syncType: res.syncType,
+                              timedLines: res.timedLines,
+                              unisonCredit: res.unisonCredit,
+                            });
                           } catch (err) {
                             setAnalyzeError(formatFriendlyError(err));
                           } finally {
@@ -1610,6 +1837,62 @@ export function SongStudioView({
         }}
       >
         <div ref={sheetRef} className={styles.sheetContainer}>
+          {(song.meta.unisonCredit?.videoId || needsOfflineRomanization) && !editMode && (
+            <div className={styles.lyricMetaRow}>
+              {song.meta.unisonCredit?.videoId ? (
+                <p className={styles.unisonCredit}>
+                  <button
+                    type="button"
+                    className={styles.unisonLink}
+                    onClick={() => {
+                      const videoId = song.meta.unisonCredit?.videoId;
+                      if (!videoId) return;
+                      void kordoraApi.openExternalUrl(
+                        `https://unison.betterlyrics.org/song/${encodeURIComponent(videoId)}`,
+                      );
+                    }}
+                  >
+                    Lyrics via Unison
+                  </button>
+                  {song.meta.unisonCredit?.submitterKeyId ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        className={styles.unisonLink}
+                        onClick={() => {
+                          const keyId = song.meta.unisonCredit?.submitterKeyId;
+                          if (!keyId) return;
+                          void kordoraApi.openExternalUrl(
+                            `https://unison.betterlyrics.org/user/${encodeURIComponent(keyId)}`,
+                          );
+                        }}
+                      >
+                        {song.meta.unisonCredit?.submitterName?.trim() || 'Curator'}
+                      </button>
+                    </>
+                  ) : song.meta.unisonCredit?.submitterName?.trim() ? (
+                    <span>· {song.meta.unisonCredit?.submitterName.trim()}</span>
+                  ) : null}
+                </p>
+              ) : (
+                <span />
+              )}
+              {needsOfflineRomanization && (
+                <button
+                  type="button"
+                  className={styles.toggleBtn}
+                  disabled={romanizing}
+                  onClick={() => void handleGenerateRomanization()}
+                  title="Generate offline romanization for CJK and Hangul lyrics"
+                >
+                  <Languages size={13} />
+                  {romanizing ? 'Romanizing...' : 'Romanize'}
+                </button>
+              )}
+            </div>
+          )}
+
           {displayedSong.sections.length > 1 && viewLayout === 'sheet' && !editMode && (
             <div className={styles.sectionNav} aria-label="Jump to section">
               {displayedSong.sections.map((sec, sIdx) => (
@@ -1966,73 +2249,79 @@ export function SongStudioView({
                 ) : (
                   section.lines.map((line, lineIdx) => {
                     const lineActive = line.tokens.some((t) => isTokenActive(t));
+                    const romanization = line.romanization?.trim();
                     return (
                       <div
                         key={lineIdx}
                         className={`${styles.lyricLine} ${lineActive ? styles.lyricLineActive : ''}`}
                       >
-                        {line.tokens.map((tok, tokIdx) => {
-                          const shown = tok.chord ? formatShownChord(tok.chord) : undefined;
-                          if (chordsOnly && !shown) return null;
-                          const tokActive = isTokenActive(tok);
-                          const tokNext = isNextReady && isTokenNext(tok.start);
-                          const tokTiming = tokActive ? getTokenTiming(tok) : null;
-                          return (
-                            <span key={tokIdx} className={styles.token}>
-                              {shown ? (
-                                <button
-                                  type="button"
-                                  ref={tokActive ? activeCardRef : undefined}
-                                  className={`${styles.chordBtn} ${tokActive ? styles.chordBtnActive : ''} ${
-                                    tokNext ? styles.cardNextReady : ''
-                                  }`}
-                                  onClick={() => {
-                                    if (tok.start !== undefined) {
-                                      seekAllAudio(tok.start);
-                                    }
-                                    handleSelectChord(shown, findTimelineIndexByStart(tok.start));
-                                  }}
-                                >
-                                  <span className={styles.chordBtnHeader}>
-                                    <span>{shown}</span>
-                                    {tok.start !== undefined && (
-                                      <span className={styles.chordBtnTime}>
-                                        {formatTimeSec(tok.start)}
+                        <div className={styles.lyricTokens}>
+                          {line.tokens.map((tok, tokIdx) => {
+                            const shown = tok.chord ? formatShownChord(tok.chord) : undefined;
+                            if (chordsOnly && !shown) return null;
+                            const tokActive = isTokenActive(tok);
+                            const tokNext = isNextReady && isTokenNext(tok.start);
+                            const tokTiming = tokActive ? getTokenTiming(tok) : null;
+                            return (
+                              <span key={tokIdx} className={styles.token}>
+                                {shown ? (
+                                  <button
+                                    type="button"
+                                    ref={tokActive ? activeCardRef : undefined}
+                                    className={`${styles.chordBtn} ${tokActive ? styles.chordBtnActive : ''} ${
+                                      tokNext ? styles.cardNextReady : ''
+                                    }`}
+                                    onClick={() => {
+                                      if (tok.start !== undefined) {
+                                        seekAllAudio(tok.start);
+                                      }
+                                      handleSelectChord(shown, findTimelineIndexByStart(tok.start));
+                                    }}
+                                  >
+                                    <span className={styles.chordBtnHeader}>
+                                      <span>{shown}</span>
+                                      {tok.start !== undefined && (
+                                        <span className={styles.chordBtnTime}>
+                                          {formatTimeSec(tok.start)}
+                                        </span>
+                                      )}
+                                    </span>
+                                    {showDiagrams && renderInlineDiagram(shown)}
+                                    {tokActive && tokTiming && tokTiming.beats >= 2 && (
+                                      <span className={styles.cardBeatDots} aria-hidden="true">
+                                        {Array.from({ length: tokTiming.beats }).map((_, bIdx) => (
+                                          <span
+                                            key={bIdx}
+                                            className={`${styles.beatDot} ${bIdx === tokTiming.activeBeat ? styles.beatDotActive : ''}`}
+                                          />
+                                        ))}
                                       </span>
                                     )}
-                                  </span>
-                                  {showDiagrams && renderInlineDiagram(shown)}
-                                  {tokActive && tokTiming && tokTiming.beats >= 2 && (
-                                    <span className={styles.cardBeatDots} aria-hidden="true">
-                                      {Array.from({ length: tokTiming.beats }).map((_, bIdx) => (
+                                    {tokActive && tokTiming && (
+                                      <span className={styles.cardProgressTrack}>
                                         <span
-                                          key={bIdx}
-                                          className={`${styles.beatDot} ${bIdx === tokTiming.activeBeat ? styles.beatDotActive : ''}`}
+                                          ref={activeCardProgressRef}
+                                          className={styles.cardProgressFill}
+                                          style={{ display: 'block', transform: `scaleX(${tokTiming.progress})` }}
                                         />
-                                      ))}
-                                    </span>
-                                  )}
-                                  {tokActive && tokTiming && (
-                                    <span className={styles.cardProgressTrack}>
-                                      <span
-                                        ref={activeCardProgressRef}
-                                        className={styles.cardProgressFill}
-                                        style={{ display: 'block', transform: `scaleX(${tokTiming.progress})` }}
-                                      />
-                                    </span>
-                                  )}
-                                </button>
-                              ) : (
-                                <span className={styles.chordBtn} aria-hidden="true">
-                                  {' '}
-                                </span>
-                              )}
-                              {!chordsOnly && (
-                                <span className={styles.lyricText}>{tok.lyric}</span>
-                              )}
-                            </span>
-                          );
-                        })}
+                                      </span>
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span className={styles.chordBtn} aria-hidden="true">
+                                    {' '}
+                                  </span>
+                                )}
+                                {!chordsOnly && (
+                                  <span className={styles.lyricText}>{tok.lyric}</span>
+                                )}
+                              </span>
+                            );
+                          })}
+                        </div>
+                        {showRomanization && romanization && !chordsOnly && (
+                          <div className={styles.romanizationLine}>{romanization}</div>
+                        )}
                       </div>
                     );
                   })
@@ -2114,7 +2403,8 @@ export function SongStudioView({
               </div>
             </div>
 
-            {song.meta.syncedLrc && viewLayout === 'sheet' && (
+            {(song.meta.syncedLrc || (song.meta.timedLyrics && song.meta.timedLyrics.length > 0)) &&
+              viewLayout === 'sheet' && (
               <div className={styles.inspectorRow}>
                 <span>Lyrics Offset</span>
                 <div className={styles.pillControl}>
@@ -2141,7 +2431,8 @@ export function SongStudioView({
               </div>
             )}
 
-            {song.meta.syncedLrc && lyricOffsetMs !== (song.meta.lyricOffsetMs ?? 0) && (
+            {(song.meta.syncedLrc || (song.meta.timedLyrics && song.meta.timedLyrics.length > 0)) &&
+              lyricOffsetMs !== (song.meta.lyricOffsetMs ?? 0) && (
               <Button
                 variant="primary"
                 size="sm"
@@ -2449,8 +2740,9 @@ export function SongStudioView({
                         .split('\n')
                         .map((l) => l.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '').trim())
                         .find((l) => l.length > 0);
+                      const syncLabel = lyricsSyncLabel(cand.syncType, Boolean(cand.syncedLrc));
                       return (
-                        <div key={`${cand.trackName}-${cand.artistName}-${idx}`} className={styles.candidateCard}>
+                        <div key={`${cand.source}-${cand.trackName}-${cand.artistName}-${idx}`} className={styles.candidateCard}>
                           <div className={styles.candidateTop}>
                             <div style={{ minWidth: 0 }}>
                               <strong style={{ fontSize: 13 }}>
@@ -2463,11 +2755,14 @@ export function SongStudioView({
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                               <span className="mono" style={{ fontSize: 10, color: 'var(--c-accent)', textTransform: 'uppercase' }}>
-                                {cand.source === 'qq_music' ? 'QQ Music' : cand.source === 'netease' ? 'NetEase' : 'LRCLIB'}
+                                {lyricsProviderLabel(cand.source)}
                               </span>
-                              <span className="mono" style={{ fontSize: 11, color: 'var(--c-muted)' }}>
-                                {cand.syncedLrc ? 'Synced LRC' : 'Plain'}
-                              </span>
+                              <Badge
+                                mono
+                                tone={syncLabel === 'Word' ? 'accent' : syncLabel === 'Line' ? 'success' : 'neutral'}
+                              >
+                                {syncLabel}
+                              </Badge>
                               {!cand.syncedLrc && cand.plainLyrics && (
                                 <button
                                   type="button"
@@ -2485,7 +2780,14 @@ export function SongStudioView({
                                 className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}
                                 style={{ height: 28, fontSize: 12 }}
                                 onClick={async () => {
-                                  await applyLyricsToSong(cand.syncedLrc, cand.plainLyrics);
+                                  await applyLyricsToSong({
+                                    syncedLrc: cand.syncedLrc,
+                                    plainLyrics: cand.plainLyrics,
+                                    source: cand.source,
+                                    syncType: cand.syncType,
+                                    timedLines: cand.timedLines,
+                                    unisonCredit: cand.unisonCredit,
+                                  });
                                   setLyricsModalOpen(false);
                                 }}
                               >
@@ -2566,10 +2868,12 @@ export function SongStudioView({
                       className={`${styles.toggleBtn} ${styles.toggleBtnActive}`}
                       onClick={async () => {
                         const hasLrcTags = /\[\d{1,2}:\d{2}/.test(manualLrcText);
-                        await applyLyricsToSong(
-                          hasLrcTags ? manualLrcText : null,
-                          hasLrcTags ? null : manualLrcText,
-                        );
+                        await applyLyricsToSong({
+                          syncedLrc: hasLrcTags ? manualLrcText : null,
+                          plainLyrics: hasLrcTags ? null : manualLrcText,
+                          source: 'manual',
+                          syncType: hasLrcTags ? 'line' : 'plain',
+                        });
                         setLyricsModalOpen(false);
                       }}
                     >

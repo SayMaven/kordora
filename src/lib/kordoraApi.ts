@@ -6,7 +6,14 @@ import {
   extractPlainLyrics,
   parseChordProToSong,
 } from '../domain/songFormat';
-import type { AnalysisStatus, KordoraSong, SongSourceType } from '../domain/types';
+import type {
+  AnalysisStatus,
+  KordoraSong,
+  LyricsSyncType,
+  SongSourceType,
+  TimedLyricLine,
+  UnisonCredit,
+} from '../domain/types';
 
 export interface AppInfo {
   name: string;
@@ -147,6 +154,9 @@ export interface LyricsFetchResult {
   plainLyrics: string | null;
   matchedTitle: string | null;
   matchedArtist: string | null;
+  syncType?: LyricsSyncType;
+  timedLines?: TimedLyricLine[];
+  unisonCredit?: UnisonCredit | null;
 }
 
 export interface LyricAlignmentResult {
@@ -189,6 +199,22 @@ export interface LyricsCandidate {
   duration: number | null;
   syncedLrc: string | null;
   plainLyrics: string | null;
+  syncType?: LyricsSyncType;
+  timedLines?: TimedLyricLine[];
+  unisonCredit?: UnisonCredit | null;
+}
+
+export interface RomanizationDictStatus {
+  installed: boolean;
+  path: string;
+  sizeBytes: number;
+  entryCount: number;
+}
+
+export interface RomanizationProgressEvent {
+  stage: string;
+  percent: number;
+  message: string;
 }
 
 export function resolveAudioSrc(audioPath?: string): string | null {
@@ -264,7 +290,7 @@ export const kordoraApi = {
     }
     return {
       name: 'Kordora',
-      version: '0.1.0',
+      version: '0.2.0',
       storageMode: 'browser-fallback',
       dbPath: 'localStorage',
     };
@@ -547,6 +573,45 @@ export const kordoraApi = {
       trackName,
       artistName,
     });
+  },
+
+  async checkRomanizationDict(): Promise<RomanizationDictStatus> {
+    if (!isTauriRuntime()) {
+      return { installed: false, path: '', sizeBytes: 0, entryCount: 0 };
+    }
+    return invoke<RomanizationDictStatus>('check_romanization_dict');
+  },
+
+  async downloadRomanizationDict(): Promise<RomanizationDictStatus> {
+    if (!isTauriRuntime()) {
+      throw new Error('Unduhan kamus romanisasi hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<RomanizationDictStatus>('download_romanization_dict');
+  },
+
+  async deleteRomanizationDict(): Promise<RomanizationDictStatus> {
+    if (!isTauriRuntime()) {
+      throw new Error('Penghapusan kamus romanisasi hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<RomanizationDictStatus>('delete_romanization_dict');
+  },
+
+  async romanizeLyricLines(lines: string[]): Promise<string[]> {
+    if (!isTauriRuntime()) {
+      throw new Error('Romanisasi offline hanya tersedia di aplikasi desktop Tauri.');
+    }
+    return invoke<string[]>('romanize_lyric_lines', { lines });
+  },
+
+  async listenRomanizationDownloadProgress(
+    handler: (evt: RomanizationProgressEvent) => void,
+  ): Promise<UnlistenFn> {
+    if (isTauriRuntime()) {
+      return listen<RomanizationProgressEvent>('romanization-download-progress', (event) => {
+        handler(event.payload);
+      });
+    }
+    return () => {};
   },
 
   async alignPlainLyrics(
