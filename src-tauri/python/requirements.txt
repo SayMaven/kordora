@@ -1,0 +1,9 @@
+# Optional local AI & audio pipeline dependencies for Kordora.
+# Installed automatically by Settings -> AI & Audio -> Setup Python & AI Runtime (via uv).
+numpy
+torch
+transformers
+demucs
+stable-ts
+onnxruntime
+librosa

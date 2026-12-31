@@ -70,6 +70,7 @@ export function App() {
   const [whisperModel, setWhisperModel] = useState<WhisperModelOption>('small');
   const [alignLanguage, setAlignLanguage] = useState<AlignLanguageOption>('auto');
   const [whisperUseDemucs, setWhisperUseDemucs] = useState(false);
+  const [pinyinToneMarks, setPinyinToneMarks] = useState(true);
 
   const [songs, setSongs] = useState<SongSummary[]>([]);
   const [loadingSongs, setLoadingSongs] = useState(true);
@@ -189,6 +190,9 @@ export function App() {
             }
             if (entry.key === 'whisperUseDemucs' && typeof val === 'boolean') {
               setWhisperUseDemucs(val);
+            }
+            if (entry.key === 'pinyinToneMarks' && typeof val === 'boolean') {
+              setPinyinToneMarks(val);
             }
           } catch {
             // Ignore malformed individual setting
@@ -310,6 +314,13 @@ export function App() {
         ? 'Whisper will isolate vocals with Demucs first when available'
         : 'Whisper will use existing vocal stem or full mix',
     );
+  };
+
+  const handleTogglePinyinToneMarks = () => {
+    const next = !pinyinToneMarks;
+    setPinyinToneMarks(next);
+    void kordoraApi.saveSetting('pinyinToneMarks', next);
+    showToast(next ? 'Pinyin tone marks enabled (píng guǒ)' : 'Pinyin tone marks hidden (ping guo)');
   };
 
   const handleOpenSong = async (songId: string) => {
@@ -519,6 +530,7 @@ export function App() {
               whisperModel={whisperModel}
               alignLanguage={alignLanguage}
               whisperUseDemucs={whisperUseDemucs}
+              pinyinToneMarks={pinyinToneMarks}
               onToggleFocusMode={() => setFocusMode((f) => !f)}
               onSaveSongEdit={handleSaveSongEdit}
               onAnalyzeAudio={handleAnalyzeSong}
@@ -575,6 +587,8 @@ export function App() {
               onChangeAlignLanguage={handleChangeAlignLanguage}
               whisperUseDemucs={whisperUseDemucs}
               onToggleWhisperUseDemucs={handleToggleWhisperUseDemucs}
+              pinyinToneMarks={pinyinToneMarks}
+              onTogglePinyinToneMarks={handleTogglePinyinToneMarks}
               onMediaMigrated={async () => {
                 const updatedList = await kordoraApi.listSongs();
                 setSongs(updatedList);

@@ -86,7 +86,7 @@ Most guitarists bounce between clutter-filled chord websites (pop-up ads, wrong 
 - **Optional Local AI & Media Bridge (`src-tauri/python/`):**
   - Chord recognition (`analyze_audio.py`): `puar-playground/btc-chord`, `crema_chords.onnx`, and `ffmpeg` + `numpy` Chroma DSP fallback
   - Stem separation (`separate_karaoke.py`): `demucs` (`htdemucs`)
-  - Lyrics lookup, romanization & alignment (`align_lyrics.py`, `src-tauri/src/lyrics.rs`, `src-tauri/src/romanization.rs`): Unison, NetEase, and LRCLIB word-sync fetchers, `lindera` IPADIC + UniDic Japanese romanizer, and `stable-whisper` (`stable-ts`) word-level alignment
+  - Lyrics lookup, romanization & alignment (`align_lyrics.py`, `src-tauri/src/lyrics.rs`, `src-tauri/src/romanization.rs`): Unison, NetEase, and LRCLIB word-sync fetchers, `lindera` IPADIC + UniDic Japanese romanizer, optional **CC-CEDICT** Mandarin Pinyin dictionary (tone marks toggle), and `stable-whisper` (`stable-ts`) word-level alignment (auto-detects Japanese, Mandarin, Korean, and Latin lyrics)
   - Model cache downloader (`manage_models.py`) + `yt-dlp` & `ffmpeg` media pipeline
 
 ### Project Structure

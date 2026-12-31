@@ -86,7 +86,7 @@ Selama ini banyak gitaris harus berpindah-pindah antara situs chord penuh iklan 
 - **Bridge AI & Media Lokal Opsional (`src-tauri/python/`):**
   - Deteksi chord (`analyze_audio.py`): `puar-playground/btc-chord`, `crema_chords.onnx`, serta *fallback* cepat Chroma DSP (`ffmpeg` + `numpy`)
   - Pemisah vokal/instrumen (`separate_karaoke.py`): `demucs` (`htdemucs`)
-  - Pencarian, romanisasi & sinkronisasi lirik (`align_lyrics.py`, `src-tauri/src/lyrics.rs`, `src-tauri/src/romanization.rs`): provider Unison, NetEase, dan LRCLIB *word-sync*, romanizer Jepang `lindera` IPADIC + UniDic, serta penyelarasan per kata `stable-whisper` (`stable-ts`)
+  - Pencarian, romanisasi & sinkronisasi lirik (`align_lyrics.py`, `src-tauri/src/lyrics.rs`, `src-tauri/src/romanization.rs`): provider Unison, NetEase, dan LRCLIB *word-sync*, romanizer Jepang `lindera` IPADIC + UniDic, kamus opsional Mandarin Pinyin **CC-CEDICT** (toggle *tone marks*), serta penyelarasan per kata `stable-whisper` (`stable-ts`) dengan deteksi otomatis Jepang, Mandarin, Korea & Latin
   - Pengelola unduhan model (`manage_models.py`) + pipeline media `yt-dlp` & `ffmpeg`
 
 ### Struktur Proyek

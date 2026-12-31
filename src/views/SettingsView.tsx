@@ -53,6 +53,8 @@ interface SettingsViewProps {
   onChangeAlignLanguage: (lang: AlignLanguageOption) => void;
   whisperUseDemucs?: boolean;
   onToggleWhisperUseDemucs?: () => void;
+  pinyinToneMarks?: boolean;
+  onTogglePinyinToneMarks?: () => void;
   onMediaMigrated?: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
@@ -280,6 +282,8 @@ export function SettingsView({
   onChangeAlignLanguage,
   whisperUseDemucs = false,
   onToggleWhisperUseDemucs,
+  pinyinToneMarks = true,
+  onTogglePinyinToneMarks,
   onMediaMigrated,
   onNotify,
 }: SettingsViewProps) {
@@ -1177,6 +1181,7 @@ export function SettingsView({
                   )}
 
                   {showPinyinDict && (
+                    <>
                     <div className={styles.settingRow}>
                       <div className={styles.settingInfo}>
                         <span className={styles.settingLabel}>
@@ -1216,6 +1221,30 @@ export function SettingsView({
                         )}
                       </div>
                     </div>
+
+                    {onTogglePinyinToneMarks && (
+                      <div className={styles.settingRow}>
+                        <div className={styles.settingInfo}>
+                          <span className={styles.settingLabel}>Pinyin Tone Marks</span>
+                          <span className={styles.settingHint}>
+                            {pinyinToneMarks
+                              ? 'Showing tone marks (píng guǒ).'
+                              : 'Showing plain Pinyin without tone marks (ping guo).'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={pinyinToneMarks}
+                          className={`${styles.switch} ${pinyinToneMarks ? styles.switchOn : ''}`}
+                          onClick={onTogglePinyinToneMarks}
+                          title="Toggle Pinyin tone marks"
+                        >
+                          <span className={styles.switchThumb} />
+                        </button>
+                      </div>
+                    )}
+                    </>
                   )}
                 </div>
               </section>

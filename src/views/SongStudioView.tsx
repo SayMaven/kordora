@@ -387,6 +387,7 @@ interface SongStudioViewProps {
   whisperModel?: string;
   alignLanguage?: string;
   whisperUseDemucs?: boolean;
+  pinyinToneMarks?: boolean;
   onToggleFocusMode: () => void;
   onSaveSongEdit: (songId: string, updated: KordoraSong) => Promise<void>;
   onAnalyzeAudio?: (songId: string, useDemucs?: boolean) => Promise<void>;
@@ -407,6 +408,7 @@ export function SongStudioView({
   whisperModel = 'small',
   alignLanguage = 'auto',
   whisperUseDemucs = false,
+  pinyinToneMarks = true,
   onToggleFocusMode,
   onSaveSongEdit,
   onAnalyzeAudio,
@@ -2620,7 +2622,12 @@ export function SongStudioView({
                                     data-sweep-start={sweepSpan ? sweepSpan.start : undefined}
                                     data-sweep-end={sweepSpan ? sweepSpan.end : undefined}
                                   >
-                                    {tokenRomaList[tokIdx]}
+                                    {pinyinToneMarks || romanizeLabel !== 'Pinyin'
+                                      ? tokenRomaList[tokIdx]
+                                      : tokenRomaList[tokIdx]
+                                          .normalize('NFD')
+                                          .replace(/[\u0300\u0301\u0304\u030c]/g, '')
+                                          .normalize('NFC')}
                                   </span>
                                 )}
                               </span>

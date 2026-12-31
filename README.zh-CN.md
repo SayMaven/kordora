@@ -86,7 +86,7 @@
 - **可选本地 AI 与媒体桥接层（`src-tauri/python/`）：**
   - 和弦识别（`analyze_audio.py`）：`puar-playground/btc-chord`、`crema_chords.onnx` 与 `ffmpeg` + `numpy` Chroma DSP 回退方案
   - 音轨分离（`separate_karaoke.py`）：`demucs`（`htdemucs`）
-  - 歌词检索、罗马音与对齐（`align_lyrics.py`、`src-tauri/src/lyrics.rs`、`src-tauri/src/romanization.rs`）：Unison、NetEase 与 LRCLIB 逐词歌词源、`lindera` IPADIC + UniDic 离线日语罗马音，以及 `stable-whisper`（`stable-ts`）逐词对齐
+  - 歌词检索、罗马音与对齐（`align_lyrics.py`、`src-tauri/src/lyrics.rs`、`src-tauri/src/romanization.rs`）：Unison、NetEase 与 LRCLIB 逐词歌词源、`lindera` IPADIC + UniDic 离线日语罗马音、可选 **CC-CEDICT** 汉语拼音词典（支持声调开关），以及 `stable-whisper`（`stable-ts`）逐词对齐（自动识别日/中/韩/拉丁歌词）
   - 模型下载管理（`manage_models.py`）+ `yt-dlp` 与 `ffmpeg` 媒体管线
 
 ### 目录结构
