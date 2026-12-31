@@ -704,6 +704,71 @@ pub async fn preview_youtube_info(url: &str) -> KordoraResult<YoutubePreviewInfo
     })
 }
 
+fn youtube_download_attempts() -> Vec<(&'static str, Vec<&'static str>)> {
+    vec![
+        (
+            "m4a",
+            vec![
+                "-f",
+                "bestaudio[ext=m4a]/bestaudio[protocol=https]/bestaudio/best",
+                "-x",
+                "--audio-format",
+                "m4a",
+                "--audio-quality",
+                "0",
+                "--no-playlist",
+                "--no-part",
+                "--no-warnings",
+            ],
+        ),
+        (
+            "hls",
+            vec![
+                "-f",
+                "234/233/bestaudio[protocol^=m3u8]/bestaudio/best",
+                "-x",
+                "--audio-format",
+                "m4a",
+                "--audio-quality",
+                "0",
+                "--no-cache-dir",
+                "--no-playlist",
+                "--no-part",
+                "--no-warnings",
+            ],
+        ),
+        (
+            "default-nocache",
+            vec![
+                "-x",
+                "--audio-format",
+                "m4a",
+                "--audio-quality",
+                "0",
+                "--no-cache-dir",
+                "--no-playlist",
+                "--no-part",
+                "--no-warnings",
+            ],
+        ),
+    ]
+}
+
+fn remove_stale_audio_files(song_media_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(song_media_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if path.is_file() && name.starts_with("audio.") {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 fn download_youtube_thumbnail(url: &str, song_media_dir: &Path) -> String {
     let trimmed = url.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
@@ -821,41 +886,63 @@ pub fn import_youtube_song(
     );
 
     let output_tpl = song_media_dir.join("audio.%(ext)s");
-    let dl_child = new_tool_command(Some(app_data_dir), "yt-dlp")
-        .args([
-            "-x",
-            "--audio-format",
-            "m4a",
-            "--audio-quality",
-            "0",
-            "--no-playlist",
-            "--no-part",
-            "--no-warnings",
-            "-o",
-            &output_tpl.to_string_lossy(),
-            clean_url,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan yt-dlp: {e}")))?;
+    let output_tpl_str = output_tpl.to_string_lossy().to_string();
+    let mut last_err = "unknown error".to_string();
+    let mut downloaded = false;
 
-    state.set_pid(Some(dl_child.id()));
-    let dl_output = dl_child.wait_with_output()?;
-    state.set_pid(None);
+    for (attempt_idx, (label, args)) in youtube_download_attempts().into_iter().enumerate() {
+        if state.is_cancelled() {
+            let _ = std::fs::remove_dir_all(&song_media_dir);
+            return Err(KordoraError::InvalidInput(
+                "Unduhan YouTube dibatalkan".to_string(),
+            ));
+        }
 
-    if state.is_cancelled() {
-        let _ = std::fs::remove_dir_all(&song_media_dir);
-        return Err(KordoraError::InvalidInput(
-            "Unduhan YouTube dibatalkan".to_string(),
-        ));
+        if attempt_idx > 0 {
+            remove_stale_audio_files(&song_media_dir);
+        }
+
+        let mut cmd = new_tool_command(Some(app_data_dir), "yt-dlp");
+        cmd.args(args)
+            .arg("-o")
+            .arg(&output_tpl_str)
+            .arg(clean_url)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let dl_child = cmd
+            .spawn()
+            .map_err(|e| KordoraError::InvalidInput(format!("Gagal menjalankan yt-dlp: {e}")))?;
+
+        state.set_pid(Some(dl_child.id()));
+        let wait_result = dl_child.wait_with_output();
+        state.set_pid(None);
+
+        if state.is_cancelled() {
+            let _ = std::fs::remove_dir_all(&song_media_dir);
+            return Err(KordoraError::InvalidInput(
+                "Unduhan YouTube dibatalkan".to_string(),
+            ));
+        }
+
+        let dl_output = wait_result?;
+        if dl_output.status.success() {
+            downloaded = true;
+            break;
+        }
+
+        let err_txt = String::from_utf8_lossy(&dl_output.stderr);
+        last_err = err_txt
+            .lines()
+            .last()
+            .unwrap_or("unknown error")
+            .to_string();
+        eprintln!("[kordora] yt-dlp attempt '{label}' failed for {yt_id}: {last_err}");
     }
 
-    if !dl_output.status.success() {
-        let err_txt = String::from_utf8_lossy(&dl_output.stderr);
+    if !downloaded {
         return Err(KordoraError::InvalidInput(format!(
-            "yt-dlp gagal mengunduh audio: {}",
-            err_txt.lines().last().unwrap_or("unknown error")
+            "yt-dlp gagal mengunduh audio: {last_err}"
         )));
     }
 
@@ -1008,5 +1095,27 @@ mod tests {
         }
 
         assert!(ffmpeg_download_assets_for("freebsd", "x86_64").is_err());
+    }
+
+    #[test]
+    fn youtube_download_attempts_prefer_m4a_then_hls() {
+        let attempts = youtube_download_attempts();
+        assert!(attempts.len() >= 2);
+        assert_eq!(attempts[0].0, "m4a");
+        assert!(attempts.iter().any(|(label, _)| *label == "hls"));
+
+        let m4a_args = &attempts[0].1;
+        assert!(m4a_args.windows(2).any(|pair| {
+            pair == ["-f", "bestaudio[ext=m4a]/bestaudio[protocol=https]/bestaudio/best"]
+        }));
+
+        let hls_args = &attempts
+            .iter()
+            .find(|(label, _)| *label == "hls")
+            .expect("hls attempt")
+            .1;
+        assert!(hls_args.windows(2).any(|pair| {
+            pair == ["-f", "234/233/bestaudio[protocol^=m3u8]/bestaudio/best"]
+        }));
     }
 }
