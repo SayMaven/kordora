@@ -455,8 +455,15 @@ function normalizeRomanization(value: string | null | undefined): string | undef
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/**
+ * Real word/syllable timing needs at least two non-empty parts with duration
+ * and distinct starts. A single coarse whole-line span is not word-timed and
+ * must fall back to character-weighted distribution.
+ */
 function hasWordTiming(parts: readonly TimedLyricPart[]): boolean {
-  return parts.some((part) => part.durMs > 0);
+  const timed = parts.filter((part) => part.durMs > 0 && part.text.trim().length > 0);
+  if (timed.length < 2) return false;
+  return new Set(timed.map((part) => part.startMs)).size >= 2;
 }
 
 function withRomanization(
@@ -552,19 +559,20 @@ function buildTokensFromParts(
     while (j < parts.length && partChords[j].length === 0) j++;
     const lyric = parts.slice(i, j).map((part) => part.text).join('');
     const events = partChords[i];
-    tokens.push({
-      chord: events[0].chord,
-      lyric,
-      start: events[0].start,
-      end: events[0].end,
-    });
-    for (let k = 1; k < events.length; k++) {
+    if (events.length === 1) {
       tokens.push({
-        chord: events[k].chord,
-        lyric: '',
-        start: events[k].start,
-        end: events[k].end,
+        chord: events[0].chord,
+        lyric,
+        start: events[0].start,
+        end: events[0].end,
       });
+    } else {
+      // Several chords share one coarse slice. Spread the text by mora weight
+      // instead of dumping it on the first chord and leaving the rest blank.
+      const spanStart = parts[i].startSec;
+      const spanEnd =
+        parts[j - 1].endSec > spanStart ? parts[j - 1].endSec : events[events.length - 1].end;
+      tokens.push(...buildTokensForLine(lyric, spanStart, spanEnd, events));
     }
     i = j;
   }
@@ -682,7 +690,9 @@ function appendLyricBlock(
 /**
  * Sync word/syllable-timed lyrics onto a chord timeline.
  * Chords are placed on the active part (`partStart <= t < partEnd`), not by charWeight.
- * Lines with no positive part duration fall back to `buildTokensForLine`.
+ * A single coarse span, missing parts, or parts with no positive duration fall back to
+ * `buildTokensForLine`, which keeps `line.text`. Romanization is always preserved.
+ * Several chords inside one part are spread by character weight instead of bunching.
  */
 export function syncTimedLyricsWithTimeline(
   lines: readonly TimedLyricLine[],
