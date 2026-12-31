@@ -66,6 +66,31 @@ def encode_stereo_flac(stereo: np.ndarray, sr: int, output_path: Path) -> None:
     tmp_path.replace(output_path)
 
 
+def select_torch_device(torch) -> str:
+    if torch.cuda.is_available():
+        return "cuda"
+    if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def _apply_demucs_model(apply_model, model, mix, device: str, stage: str, percent: int):
+    apply_kwargs = {
+        "shifts": 0,
+        "split": True,
+        "overlap": 0.25,
+        "progress": False,
+    }
+    if device != "mps":
+        return apply_model(model, mix, device=device, **apply_kwargs)[0]
+    try:
+        return apply_model(model, mix, device=device, **apply_kwargs)[0]
+    except RuntimeError:
+        emit_progress(stage, percent, "MPS fallback to CPU...")
+        model.to("cpu")
+        return apply_model(model, mix, device="cpu", **apply_kwargs)[0]
+
+
 def generate_no_vocals(audio_path: str, require_vocals: bool = False) -> dict:
     src = Path(audio_path)
     if not src.exists():
@@ -94,7 +119,7 @@ def generate_no_vocals(audio_path: str, require_vocals: bool = False) -> dict:
             "Demucs belum terpasang di environment Python Kordora."
         ) from exc
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = select_torch_device(torch)
     emit_progress("load", 18, f"Memuat pemisah vokal htdemucs ({device.upper()})...")
     model = get_model("htdemucs")
     model.to(device)
@@ -111,15 +136,14 @@ def generate_no_vocals(audio_path: str, require_vocals: bool = False) -> dict:
 
     emit_progress("separate", 55, f"Memisahkan vokal & instrumen ({device.upper()})...")
     with torch.no_grad():
-        sources = apply_model(
+        sources = _apply_demucs_model(
+            apply_model,
             model,
             wav_norm.unsqueeze(0),
-            device=device,
-            shifts=0,
-            split=True,
-            overlap=0.25,
-            progress=False,
-        )[0]
+            device,
+            stage="separate",
+            percent=55,
+        )
     sources = sources * wav_std + ref.mean()
 
     source_names = list(getattr(model, "sources", ["drums", "bass", "other", "vocals"]))

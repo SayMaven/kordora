@@ -871,7 +871,11 @@ pub async fn setup_ai_runtime_with_uv(
 
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
-            .user_agent("Kordora/0.1 (https://github.com/SayMaven/kordora)")
+            .user_agent(concat!(
+                "Kordora/",
+                env!("CARGO_PKG_VERSION"),
+                " (https://github.com/SayMaven/kordora)"
+            ))
             .build()
             .map_err(|e| KordoraError::InvalidInput(format!("HTTP client error: {e}")))?;
 
